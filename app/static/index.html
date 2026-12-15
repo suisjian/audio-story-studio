@@ -176,11 +176,14 @@
             <select id="setPrimary"><option value="qwen3">Qwen3-ASR 1.7B</option><option value="whisper">Whisper large-v3</option></select>
           </label>
         </div>
-        <div class="check-row">
-          <label><input type="checkbox" id="chkQwen"> Qwen3-ASR 1.7B（+ ForcedAligner）</label>
-          <label><input type="checkbox" id="chkWhisper"> Whisper large-v3</label>
-        </div>
-        <p class="muted small">两个都开：主 ASR 提供时间轴，副 ASR 逐段校验。只开一个就是单人模式（不做校验）。</p>
+        <label class="field"><span>校验 ASR（对照）</span>
+          <select id="setSecondary">
+            <option value="">自动（另一个引擎）</option>
+            <option value="qwen3">Qwen3-ASR 1.7B（+ ForcedAligner）</option>
+            <option value="whisper">Whisper large-v3</option>
+          </select>
+        </label>
+        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可以分别选择不同引擎。只跑一个 ASR、不做校验时，把下方“默认处理流程”的 ASR 次数设为 1。修改角色只对之后新建/重算的共识生效，已有批次的共识不会自动翻转。</p>
       </div>
       <div class="form-section">
         <h3>默认处理流程（用于新批次）</h3>

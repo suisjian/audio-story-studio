@@ -19,6 +19,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'target_language': 'zh',
     'asr_engines': ['whisper', 'qwen3'],
     'primary_engine': 'qwen3',
+    'secondary_engine': '',  # '' = auto (the other enabled engine); else qwen3 / whisper
     'asr_python': '',
     'asr_bootstrap_paths': [],
     'whisper_model_path': '',

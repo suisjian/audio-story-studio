@@ -78,6 +78,8 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         clean['asr_engines'] = [e for e in clean['asr_engines'] if e in ('whisper', 'qwen3')]
         if not clean['asr_engines']:
             raise HTTPException(400, '至少启用一个 ASR 引擎')
+    if 'secondary_engine' in clean and clean['secondary_engine'] not in ('', 'whisper', 'qwen3'):
+        clean['secondary_engine'] = ''
     s = config.load_settings()
     s.update({k: v for k, v in clean.items() if k in allowed})
     if clean.get('clear_api_key'):
@@ -86,6 +88,10 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         s['local_llm_api_key'] = ''
     if s.get('primary_engine') not in (s.get('asr_engines') or []):
         s['primary_engine'] = (s.get('asr_engines') or ['whisper'])[0]
+    if s.get('secondary_engine') and s['secondary_engine'] == s.get('primary_engine'):
+        raise HTTPException(400, '主 ASR 和校验 ASR 不能选择同一个引擎；只跑一个请把 ASR 次数设为 1。')
+    if s.get('secondary_engine') and s['secondary_engine'] not in (s.get('asr_engines') or []):
+        s['asr_engines'] = list(dict.fromkeys(list(s.get('asr_engines') or []) + [s['secondary_engine']]))
     norm = config.normalize_batch_options(s)
     for k, v in norm.items():
         s[k] = v

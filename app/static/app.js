@@ -876,8 +876,9 @@
     byId('setBaseUrl').value = s.deepseek_base_url || '';
     byId('setLang').value = s.source_language || 'ja';
     byId('setPrimary').value = s.primary_engine || 'qwen3';
-    byId('chkQwen').checked = (s.asr_engines || []).indexOf('qwen3') >= 0;
-    byId('chkWhisper').checked = (s.asr_engines || []).indexOf('whisper') >= 0;
+    var secVal = s.secondary_engine || '';
+    if (secVal === byId('setPrimary').value) secVal = '';
+    byId('setSecondary').value = secVal;
     byId('setAsrPython').value = s.asr_python || '';
     byId('setBootstrap').value = (s.asr_bootstrap_paths || []).join('\n');
     byId('setWhisperPath').value = s.whisper_model_path || '';
@@ -913,15 +914,18 @@
   function closeSettings() { byId('settingsModal').hidden = true; }
 
   async function saveSettings() {
-    var engines = [];
-    if (byId('chkQwen').checked) engines.push('qwen3');
-    if (byId('chkWhisper').checked) engines.push('whisper');
-    if (!engines.length) { toast('至少启用一个 ASR 引擎。'); return; }
+    var prim = byId('setPrimary').value || 'qwen3';
+    var secSel = byId('setSecondary').value || '';
+    if (secSel && secSel === prim) { toast('主 ASR 和校验 ASR 不能选择同一个引擎。'); return; }
+    var sec = secSel || (prim === 'qwen3' ? 'whisper' : 'qwen3');
+    var engines = [prim];
+    if (engines.indexOf(sec) < 0) engines.push(sec);
     var payload = {
       deepseek_model: byId('setModel').value.trim(),
       deepseek_base_url: byId('setBaseUrl').value.trim(),
       source_language: byId('setLang').value,
-      primary_engine: byId('setPrimary').value,
+      primary_engine: prim,
+      secondary_engine: secSel,
       asr_engines: engines,
       asr_python: byId('setAsrPython').value.trim(),
       asr_bootstrap_paths: byId('setBootstrap').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean),
@@ -1039,6 +1043,9 @@
       if (e.target.closest('#btnDocSave')) { saveDocOutput(); return; }
     });
     byId('btnSaveSettings').addEventListener('click', saveSettings);
+    byId('setPrimary').addEventListener('change', function () {
+      if (byId('setSecondary').value === byId('setPrimary').value) byId('setSecondary').value = '';
+    });
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
     byId('setAsrCount').addEventListener('change', function () {

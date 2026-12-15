@@ -246,7 +246,16 @@ def _process_batch(bid: str) -> None:
         store.save(batch)
         return
     primary = settings.get('primary_engine') if settings.get('primary_engine') in available else available[0]
-    secondary = next((e for e in available if e != primary), None)
+    sec_choice = str(settings.get('secondary_engine') or '')
+    if sec_choice and sec_choice == primary:
+        batch['status'] = 'failed'
+        batch['error'] = '主 ASR 和校验 ASR 选了同一个引擎。请到设置里分别选择两个不同的 ASR 引擎。'
+        store.save(batch)
+        return
+    if sec_choice in available:
+        secondary = sec_choice
+    else:
+        secondary = next((e for e in available if e != primary), None)
     opts = options
     asr_count = int(opts.get('asr_count') or 2)
     if asr_count == 2 and secondary is None:

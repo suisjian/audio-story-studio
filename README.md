@@ -57,6 +57,12 @@
 - 新增设置 qwen_device（默认 cuda，可在设置 → 高级里切到 cpu）和 qwen_batch_size（默认 4；原先固定 8，在 16GB 显存上长音频会接近 OOM；显存不够可降到 1–2）。
 - 如果没有可用 CUDA 或 qwen_device=cpu，会自动回退到原来的 CPU 加载方式，不会报错。
 
+### 主 ASR / 校验 ASR 分别选择
+
+- 设置 → 语言与 ASR 引擎现在有两个独立下拉：“主 ASR（字幕时间轴锚点）”和“校验 ASR（对照）”，可以分别选 Qwen3-ASR 或 Whisper；不再用两个复选框来推断副 ASR。
+- 新增设置 secondary_engine（默认空=自动：用另一个引擎；可选 qwen3 / whisper）。若主/校验选了同一个引擎会阻止保存并提示；要只跑一个 ASR 不校验，把“ASR 次数”设为 1。
+- 修改角色只影响之后新生成/重算的共识；已有 consensus 文件里保存的 primary_engine/secondary_engine 不会自动改。
+
 ### 软件内文档查看器 + Word 导出（修复桌面版点击输出卡死）
 
 - 原因：桌面版没有 HTTP 服务，之前点“下载”区的 ASR 结果链接会尝试打开 /api/... 地址，WebView2 跳转后无法返回，看起来卡死。
