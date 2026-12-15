@@ -54,7 +54,7 @@
 
 ### 独立窗口桌面版（AudioStoryStudioDesktop.exe）
 
-- AudioStoryStudioDesktop.exe 是真正的桌面窗口版：双击后弹出一个应用窗口，不打开浏览器，不监听 8787 或任何端口。
+- AudioStoryStudioDesktop.exe 是真正的桌面窗口版：双击后弹出一个应用窗口（窗口模式、没有黑控制台），不打开浏览器，不监听 8787 或任何端口。
   窗口用 pywebview（Edge WebView2，Windows 自带运行时）渲染，HTML/CSS/JS 已内联；所有业务调用经
   window.pywebview.api → DesktopApi.http_request → FastAPI TestClient（ASGI 进程内调用），没有本地 HTTP 接口。
 - 使用差异：选文件夹走系统文件夹对话框（点击绿色区域、“选择文件夹”或“浏览…”都会弹），

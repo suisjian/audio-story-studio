@@ -163,9 +163,20 @@ def main() -> None:
                 test = window.evaluate_js('window.pywebview.api.http_request("GET", "/api/health", null).then(function(r){ window.__smokeHealth = r.status + ":" + (JSON.parse(r.text).version || ""); }); 1')
                 time.sleep(1.0)
                 health = window.evaluate_js('window.__smokeHealth || ""')
-                print('SMOKE', {'title': title, 'has_bridge': has_bridge, 'health': health}, flush=True)
+                line = 'SMOKE ' + repr({'title': title, 'has_bridge': has_bridge, 'health': health})
+                try:
+                    print(line, flush=True)
+                except Exception:
+                    pass
+                try:
+                    (APP_DIR / '_desktop_smoke.txt').write_text(line, encoding='utf-8')
+                except Exception:
+                    pass
             except Exception as e:
-                print('SMOKE_ERROR', repr(e), flush=True)
+                try:
+                    print('SMOKE_ERROR', repr(e), flush=True)
+                except Exception:
+                    pass
             try:
                 window.destroy()
             except Exception:
