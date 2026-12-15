@@ -164,6 +164,81 @@ def apply_review_policy(consensus: dict[str, Any], review_threshold: float = 0.5
     return stats
 
 
+def _best_secondary_span(secondary: list[dict[str, Any]], bn: str, bspans: list[tuple[int, int]],
+                         target: str, lo: float, hi: float) -> tuple[float, float] | None:
+    """Find the occurrence of target whose Whisper time range is nearest [lo, hi]."""
+    if not target or not bn:
+        return None
+    pos = bn.find(target)
+    best = None
+    while pos >= 0:
+        hits = [k for k, (s0, s1) in enumerate(bspans)
+                if min(s1, pos + len(target)) > max(s0, pos)]
+        if hits:
+            ss = float(secondary[hits[0]].get('start') or 0.0)
+            ee = float(secondary[hits[-1]].get('end') or ss)
+            ov = max(0.0, min(ee, hi) - max(ss, lo))
+            gap = 0.0 if ov > 0 else min(abs(lo - ee), abs(ss - hi))
+            score = (0 if ov > 0 else 1, round(gap, 3), -round(ov, 3),
+                     abs((ss + ee) / 2 - (lo + hi) / 2))
+            if best is None or score < best[0]:
+                best = (score, ss, ee)
+        pos = bn.find(target, pos + 1)
+    return (best[1], best[2]) if best else None
+
+
+def _fill_review_windows(units: list[dict[str, Any]], secondary: list[dict[str, Any]],
+                         duration: float) -> int:
+    """Give each reviewable conflict a playback window that actually covers its text.
+
+    Qwen3 ForcedAligner often returns zero-width/poor timestamps.  The same
+    sentence in Whisper has a proper span, so widen the review window to the
+    nearest matching Whisper span (union with the original range), plus a
+    small text-length minimum.  Subtitle start/end stay untouched.
+    """
+    bn, bspans = _index_units(secondary) if secondary else ('', [])
+    dur = float(duration or 0.0)
+    done = 0
+    for u in units:
+        if not u.get('needs_review'):
+            continue
+        try:
+            s = float(u.get('start') or 0.0)
+            e = float(u.get('end') or s)
+        except Exception:
+            continue
+        lo, hi = (s, e) if s <= e else (e, s)
+        span = _best_secondary_span(secondary, bn, bspans,
+                                    normalize_for_match(u.get('secondary_text') or ''), lo, hi)
+        rs, re = lo, hi
+        if span:
+            rs = min(rs, span[0])
+            re = max(re, span[1])
+        text_len = max(len(str(u.get('primary_text') or '')), len(str(u.get('secondary_text') or '')))
+        need = min(60.0, max(1.5, text_len / 6.0))
+        if re - rs < need:
+            re = rs + need
+        rs = max(0.0, rs - 0.3)
+        re = re + 0.3
+        if dur > 0:
+            re = min(dur, re)
+        if re <= rs:
+            re = min(dur if dur > 0 else rs + need + 0.6, rs + need + 0.6)
+        u['review_start'] = round(rs, 3)
+        u['review_end'] = round(re, 3)
+        done += 1
+    return done
+
+
+def fill_review_windows(consensus: dict[str, Any], secondary_payload: dict[str, Any]) -> int:
+    """Add review_start/review_end to reviewable units (for old consensus files)."""
+    units = consensus.get('units') or []
+    engine = consensus.get('secondary_engine') or 'whisper'
+    sec = units_for_engine(secondary_payload, engine, float(consensus.get('duration') or 0.0))
+    return _fill_review_windows(units, sec, float(consensus.get('duration') or 0.0))
+
+
+
 def build_consensus(primary_payload: dict[str, Any], secondary_payload: dict[str, Any],
                     primary_engine: str, secondary_engine: str, duration: float,
                     accept: float = 0.92, minor: float = 0.72,
@@ -281,6 +356,7 @@ def build_consensus(primary_payload: dict[str, Any], secondary_payload: dict[str
         'generated_at': datetime.now().astimezone().isoformat(timespec='seconds'),
     }
     apply_review_policy(consensus, review_threshold)
+    _fill_review_windows(units, secondary, duration)
     return consensus
 
 
@@ -288,7 +364,8 @@ def public_conflicts(consensus: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for u in consensus.get('units', []):
         if u.get('needs_review'):
-            out.append({k: u.get(k) for k in ('id', 'start', 'end', 'kind', 'similarity',
+            out.append({k: u.get(k) for k in ('id', 'start', 'end', 'review_start', 'review_end',
+                                              'kind', 'similarity',
                                               'primary_text', 'secondary_text', 'final_text',
                                               'final_source', 'reviewed',
                                               'primary_text_zh', 'secondary_text_zh')})

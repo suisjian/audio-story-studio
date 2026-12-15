@@ -379,12 +379,14 @@
     var sim = (u.similarity == null) ? '' : (Math.round(Number(u.similarity) * 100) + '%');
     var chosenPrimary = u.reviewed && u.final_source === 'primary';
     var chosenSecondary = u.reviewed && u.final_source === 'secondary';
+    var ps = (u.review_start == null ? u.start : u.review_start);
+    var pe = (u.review_end == null ? u.end : u.review_end);
     var h = '<div class="conflict-item' + (u.reviewed ? ' resolved' : '') + '" data-unit="' + esc(u.id) + '">';
-    h += '<div class="conflict-meta"><span class="time">' + esc(fmtTimestamp(u.start)) + ' – ' + esc(fmtTimestamp(u.end)) + '</span>' +
+    h += '<div class="conflict-meta"><span class="time" title="按候选文字和 Whisper 时间校正的试听范围">' + esc(fmtTimestamp(ps)) + ' – ' + esc(fmtTimestamp(pe)) + '</span>' +
       '<span class="' + cls + '">' + esc(kindLabel) + '</span>' +
       (sim ? '<span>文本相似度 ' + esc(sim) + '</span>' : '') +
       (u.reviewed ? '<span class="tag green">已确认</span>' : '') +
-      '<button type="button" class="listen-btn" data-listen-start="' + esc(u.start) + '" data-listen-end="' + esc(u.end) + '">▶ 试听此段</button>' + '</div>';
+      '<button type="button" class="listen-btn" data-listen-start="' + esc(ps) + '" data-listen-end="' + esc(pe) + '">▶ 试听此段</button>' + '</div>';
     h += '<div class="conflict-choices">';
     h += '<button type="button" class="choice' + (chosenPrimary ? ' chosen' : '') + (u.primary_text ? '' : ' empty-text') + '" data-resolve-choice="primary">' +
       '<span class="choice-label">主 ASR · ' + esc(ENGINE_LABEL[pe] || pe) + '</span><span class="choice-text">' +

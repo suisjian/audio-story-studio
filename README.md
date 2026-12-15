@@ -72,6 +72,13 @@
 - 冲突候选翻译失败原因：g005 一次请求的候选文本太多时 DeepSeek 返回被截断的 JSON（JSON 结构不完整）导致整个组失败。现在 conflict 候选翻译默认每批最多 20 条 / 2200 字符；也支持从截断输出里回收完整条目（_salvage_translations），只补缺的 id；重试时同样可回收。
 - 迁移脚本只改 consensus 的 needs_review/auto_accepted 等派生标记，不改 final_text，所以已完成的翻译/总结不需要重做；只重跑 g001（有已保存裁决）和 g005（之前失败）留下的阶段。
 
+### 试听音频过短修复
+
+- 原因：冲突段的 start/end 来自 Qwen3 ForcedAligner，很多 token 是 0 宽度（g001 793 个里 342 个），所以“试听此段”只有 0.4 秒；另外桌面版之前把片段硬截到 60 秒，长冲突（如 180 秒字幕）也只播前 60 秒。
+- 现在给每个待确认冲突计算 review_start / review_end：按副文本找到最近的 Whisper 段并取并集，再保证至少按文字长度估算的时长（每分钟 6 字/秒左右），两端加 0.3 秒缓冲；字幕原始 start/end 不动。
+- 桌面版试听改用 review_start/review_end，不再硬截 60 秒（安全上限 300 秒），片段改 16k 单声道 MP3 64kbps 以减小 JS bridge 体积；网页版试听同样用新窗口。
+- 迁移 141 条待确认后，最短 2.1s、最长 188.8s，全部覆盖候选文字；你之前确认的裁决不变。
+
 ---
 
 ### 独立窗口桌面版（AudioStoryStudioDesktop.exe）
@@ -253,7 +260,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               22 个 unittest
+├─ tests\               23 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -351,7 +358,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-22 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收。
+23 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归。
 
 已在本机做过端到端验证（data/test_input）：
 

@@ -147,23 +147,35 @@ class DesktopApi:
             path = str(g.get('representative', {}).get('path') or '')
             duration = float(g.get('representative', {}).get('duration') or 0)
             ffmpeg = str(config.load_settings().get('ffmpeg_path') or '')
-            start = max(0.0, float(u.get('start', 0.0)) - 0.3)
-            end = min(duration, float(u.get('end', 0.0)) + 0.4)
-            if end - start > 60.0:
-                end = start + 60.0
+            # Prefer the corrected review window (Whisper-aligned, text-length aware).
+            if u.get('review_start') is not None and u.get('review_end') is not None:
+                start = max(0.0, float(u.get('review_start') or 0.0))
+                end = float(u.get('review_end') or start)
+            else:
+                start = max(0.0, min(float(u.get('start', 0.0)), float(u.get('end', 0.0))) - 0.3)
+                end = max(float(u.get('start', 0.0)), float(u.get('end', 0.0))) + 0.4
+            if duration > 0:
+                end = min(duration, end)
+            if end <= start:
+                end = start + max(1.5, (len(str(u.get('secondary_text') or '')) + 1) / 6.0)
+            cap_applied = False
+            if end - start > 300.0:
+                end = start + 300.0
+                cap_applied = True
             key = '%s|%s|%s|%.3f|%.3f' % (bid, gid, unit_id, start, end)
             if key in self._clip_cache:
                 return self._clip_cache[key]
+            # MP3 (64 kbps) keeps long review windows small enough for the JS bridge.
             cmd = [ffmpeg, '-v', 'error', '-nostdin', '-ss', '%.3f' % start, '-i', path,
                    '-t', '%.3f' % (end - start), '-vn', '-ac', '1', '-ar', '16000',
-                   '-c:a', 'pcm_s16le', '-f', 'wav', '-']
+                   '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'mp3', '-']
             cp2 = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 timeout=120, creationflags=0x08000000 if os.name == 'nt' else 0)
+                                 timeout=180, creationflags=0x08000000 if os.name == 'nt' else 0)
             if cp2.returncode != 0 or len(cp2.stdout) < 100:
                 return {'ok': False, 'error': (cp2.stderr or b'').decode('utf-8', 'replace')[-300:] or 'ffmpeg 截取失败'}
-            data_url = 'data:audio/wav;base64,' + base64.b64encode(cp2.stdout).decode('ascii')
+            data_url = 'data:audio/mpeg;base64,' + base64.b64encode(cp2.stdout).decode('ascii')
             out = {'ok': True, 'dataUrl': data_url, 'start': round(start, 3), 'end': round(end, 3),
-                   'confidence': 'segment', 'clipped': (float(u.get('end', 0.0)) + 0.4 - start) > 60.0}
+                   'confidence': 'segment', 'clipped': cap_applied}
             self._clip_cache[key] = out
             return out
         except Exception as e:

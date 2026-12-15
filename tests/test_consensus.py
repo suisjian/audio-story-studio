@@ -61,6 +61,15 @@ class ConsensusTests(unittest.TestCase):
         self.assertTrue(units[0]['needs_review'])
         self.assertEqual(st['unresolved'], 1)
 
+    def test_review_window_covers_whisper_span(self):
+        q = qwen_payload([{'text': 'こんばんは。', 'start': 10.0, 'end': 10.0}])
+        w = whisper_payload([{'start': 8.0, 'end': 12.0, 'text': 'おはよう。'}])
+        c = build_consensus(q, w, 'qwen3', 'whisper', 20.0)
+        u = [x for x in c['units'] if x.get('needs_review')][0]
+        self.assertLessEqual(u['review_start'], 8.0)
+        self.assertGreaterEqual(u['review_end'], 12.0)
+        self.assertGreater(u['review_end'], u['review_start'])
+
     def test_write_files_roundtrip(self):
         q = qwen_payload([{'text': 'こんにちは。', 'start': 0.0, 'end': 1.0}])
         w = whisper_payload([{'start': 0.0, 'end': 1.0, 'text': 'こんにちは。'}])
