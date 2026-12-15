@@ -344,3 +344,11 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .doc-line { display: flex; gap: 12px; padding: 4px 0; border-top: 1px solid #eee8d8; font-size: 13.5px; line-height: 1.55; }
 .doc-t { flex: 0 0 98px; color: #748178; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .doc-pre { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; background: #f7f5ed; border: 1px solid #e3dcc9; border-radius: 12px; padding: 14px 16px; overflow: auto; max-height: 64vh; }
+
+
+/* one-click ASR subtitle application + audio-folder subtitles */
+.conflict-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 10px 0 2px; padding: 10px 12px; background: #eef5ec; border: 1px dashed #b8d4bd; border-radius: 10px; }
+.conflict-bulk .mini-h { margin: 0 4px 0 0; }
+.export-paths { max-height: 190px; overflow: auto; display: flex; flex-direction: column; gap: 3px; margin: 4px 0 8px; }
+.export-paths code { font-size: 11.5px; white-space: normal; word-break: break-all; color: #40564a; background: #f7f5ed; border: 1px solid #e3dcc9; border-radius: 6px; padding: 3px 7px; }
+.export-ok { color: #246244; font-weight: 700; }

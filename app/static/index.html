@@ -114,6 +114,15 @@
       <p class="bo-hint" id="optHint">修改选项会清掉对应的下游结果。开启双 ASR 对比后，冲突候选的两边都会翻译成中文供你对照。</p>
     </div>
 
+    <div class="batch-options" id="batchApplyAsr">
+      <div class="bo-title">一键应用整批 ASR 字幕</div>
+      <div class="bo-grid">
+        <button class="btn small" id="btnApplyQwenBatch" type="button">整批应用 Qwen3 字幕</button>
+        <button class="btn small" id="btnApplyWhisperBatch" type="button">整批应用 Whisper 字幕</button>
+      </div>
+      <p class="bo-hint">把本批所有待确认冲突统一采用所选 ASR 的原文，并直接开始重新翻译与总结（会覆盖本批已有的人工冲突选择）。</p>
+    </div>
+
     <div class="progress-card">
       <div class="progress-top">
         <strong id="phaseText">准备中</strong>

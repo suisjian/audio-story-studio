@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 from app.consensus import (build_consensus, resolve_unit, srt_cues_from_consensus,
-                           write_consensus_files, public_conflicts, apply_review_policy)
+                           write_consensus_files, public_conflicts, apply_review_policy,
+                           apply_engine_to_conflicts)
 
 
 def qwen_payload(items):
@@ -69,6 +70,21 @@ class ConsensusTests(unittest.TestCase):
         self.assertLessEqual(u['review_start'], 8.0)
         self.assertGreaterEqual(u['review_end'], 12.0)
         self.assertGreater(u['review_end'], u['review_start'])
+
+    def test_apply_engine_to_conflicts(self):
+        c = {'primary_engine': 'qwen3', 'secondary_engine': 'whisper', 'stats': {}, 'units': [
+            {'id': 'u1', 'needs_review': True, 'primary_text': '甲', 'secondary_text': '乙', 'final_text': '甲', 'final_source': 'primary', 'reviewed': False},
+            {'id': 'u2', 'needs_review': True, 'primary_text': '', 'secondary_text': '丙', 'final_text': '', 'final_source': '', 'reviewed': False},
+            {'id': 'u3', 'needs_review': True, 'primary_text': '丁', 'secondary_text': '戊', 'final_text': '丁', 'final_source': 'primary', 'reviewed': False},
+            {'id': 'u4', 'needs_review': False, 'primary_text': '己', 'secondary_text': '庚', 'final_text': '己', 'final_source': 'primary', 'reviewed': False},
+        ]}
+        self.assertEqual(apply_engine_to_conflicts(c, 'whisper'), 3)
+        self.assertEqual([u['final_text'] for u in c['units']], ['乙', '丙', '戊', '己'])
+        self.assertTrue(all(not u['needs_review'] for u in c['units'][:3]))
+        self.assertEqual(c['stats']['unresolved'], 0)
+        self.assertEqual(c['stats']['bulk_applied_engine'], 'whisper')
+        with self.assertRaises(ValueError):
+            apply_engine_to_conflicts(c, 'nope')
 
     def test_write_files_roundtrip(self):
         q = qwen_payload([{'text': 'こんにちは。', 'start': 0.0, 'end': 1.0}])

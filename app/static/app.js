@@ -434,6 +434,10 @@
       h += '<div class="hint" style="margin-top:8px">没有需要人工确认的高疑点冲突。</div></div>';
       return h;
     }
+    h += '<div class="conflict-bulk"><span class="mini-h">一键应用整份 ASR 字幕：</span>' +
+      '<button type="button" class="btn tiny" data-apply-engine="' + esc(c.primary_engine) + '">主 ASR · ' + esc(ENGINE_LABEL[c.primary_engine] || c.primary_engine) + '</button>' +
+      (c.secondary_engine ? '<button type="button" class="btn tiny" data-apply-engine="' + esc(c.secondary_engine) + '">校验 ASR · ' + esc(ENGINE_LABEL[c.secondary_engine] || c.secondary_engine) + '</button>' : '') +
+      '<span class="muted small">会覆盖本组已有冲突选择，并继续翻译、保存字幕</span></div>';
     var audioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';
     var desktopAudio = !!window.__DESKTOP__;
     h += '<div class="conflict-audio"><div class="mini-h">' +
@@ -621,6 +625,17 @@
     } catch (e) { toast('另存失败：' + e.message); }
   }
 
+  function exportedSubtitlesHtml(g) {
+    var ex = g && g.exported_subtitles;
+    if (!ex || !ex.files || !ex.files.length) return '<div class="hint">完成翻译后会自动写入音频所在文件夹；旧结果也可以点下面的按钮立即保存。</div>';
+    var h = '<div class="hint export-ok">已写入音频所在文件夹：</div><div class="export-paths">';
+    for (var i = 0; i < ex.files.length && i < 24; i++) h += '<code>' + esc(ex.files[i]) + '</code>';
+    if (ex.files.length > 24) h += '<span class="muted small">… 等 ' + ex.files.length + ' 个文件</span>';
+    h += '</div>';
+    if (ex.errors && ex.errors.length) h += '<div class="errorbox" style="margin-top:6px">部分文件写入失败：' + esc(ex.errors.join('; ')) + '</div>';
+    return h;
+  }
+
   function renderGroupDetail() {
     var el = byId('groupDetail');
     if (!state.detail) {
@@ -651,6 +666,9 @@
     }
 
     h += '<div class="gd-block"><h3>下载</h3>' + outputLinks(d) + '</div>';
+    h += '<div class="gd-block"><h3>音频文件夹内的字幕</h3>' + exportedSubtitlesHtml(g) +
+      '<div class="form-line"><button type="button" class="btn tiny ghost" id="btnExportSubtitles">保存到音频文件夹</button>' +
+      '<span class="muted small">写为 &lt;同名&gt;.original.srt / &lt;同名&gt;.zh.srt / &lt;同名&gt;.bilingual.srt</span></div></div>';
     h += '<div class="gd-block"><h3>故事总结</h3>' + storyHtml(d.story) + '</div>';
     h += conflictSection(d);
 
@@ -992,6 +1010,42 @@
     } catch (e) { toast('保存失败：' + e.message); }
   }
 
+  async function applyAllAsr(engine) {
+    if (!state.currentId || !state.selectedGid) return;
+    var label = ENGINE_LABEL[engine] || engine;
+    if (!confirm('将把本组全部待确认冲突统一采用 ' + label + ' 的字幕文本（会覆盖已有选择），并重新翻译、总结。继续吗？')) return;
+    try {
+      await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/apply-asr', {engine: engine});
+      toast('已统一应用 ' + label + ' 字幕，正在重新翻译与总结…');
+      try { await api('/api/batches/' + encodeURIComponent(state.currentId) + '/process', {method: 'POST'}); }
+      catch (e2) { toast('已应用字幕，但未能自动开始处理：' + e2.message); }
+      await loadBatches(); await refreshCurrent(); await fetchGroupDetail(state.selectedGid);
+    } catch (e) { toast('一键应用失败：' + e.message); }
+  }
+
+  async function applyBatchAsr(engine) {
+    if (!state.currentId) return;
+    var label = ENGINE_LABEL[engine] || engine;
+    if (!confirm('将把本批所有待确认冲突统一采用 ' + label + ' 的字幕文本（会覆盖已有选择），并重新翻译、总结。继续吗？')) return;
+    try {
+      var res = await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/apply-asr', {engine: engine});
+      toast('已把 ' + res.changed + ' 条冲突统一应用为 ' + label + '，正在重新处理…');
+      try { await api('/api/batches/' + encodeURIComponent(state.currentId) + '/process', {method: 'POST'}); }
+      catch (e2) { toast('已应用字幕，但未能自动开始处理：' + e2.message); }
+      await loadBatches(); await refreshCurrent();
+      if (state.selectedGid) await fetchGroupDetail(state.selectedGid);
+    } catch (e) { toast('整批一键应用失败：' + e.message); }
+  }
+
+  async function exportGroupSubtitles() {
+    if (!state.currentId || !state.selectedGid) return;
+    try {
+      await api('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/export-subtitles', {method: 'POST'});
+      toast('字幕已保存到音频所在文件夹');
+      await fetchGroupDetail(state.selectedGid);
+    } catch (e) { toast('保存字幕到音频文件夹失败：' + e.message); }
+  }
+
   async function deleteBatch() {
     if (!state.currentId) return;
     if (!confirm('确定删除这个批次吗？生成的文件会一起删除。')) return;
@@ -1065,6 +1119,8 @@
       });
     });
     byId('btnApplyOptions').addEventListener('click', applyBatchOptions);
+    byId('btnApplyQwenBatch').addEventListener('click', function () { applyBatchAsr('qwen3'); });
+    byId('btnApplyWhisperBatch').addEventListener('click', function () { applyBatchAsr('whisper'); });
 
     byId('btnScanPath').addEventListener('click', startScanByPath);
     byId('pathInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startScanByPath(); });
@@ -1120,6 +1176,9 @@
     byId('groupDetail').addEventListener('click', function (e) {
       var outLink = e.target.closest('a.out-link[data-output]');
       if (outLink) { e.preventDefault(); openOutput(outLink.dataset.output); return; }
+      var ab = e.target.closest('[data-apply-engine]');
+      if (ab) { applyAllAsr(ab.dataset.applyEngine); return; }
+      if (e.target.closest('#btnExportSubtitles')) { exportGroupSubtitles(); return; }
       var lb = e.target.closest('[data-listen-start]');
       if (lb) { var ci = lb.closest('.conflict-item'); playConflictRange(lb.dataset.listenStart, lb.dataset.listenEnd, ci ? ci.dataset.unit : ''); return; }
       var b = e.target.closest('[data-resolve-choice]');

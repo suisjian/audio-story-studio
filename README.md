@@ -85,6 +85,15 @@
 - 桌面版试听改用 review_start/review_end，不再硬截 60 秒（安全上限 300 秒），片段改 16k 单声道 MP3 64kbps 以减小 JS bridge 体积；网页版试听同样用新窗口。
 - 迁移 141 条待确认后，最短 2.1s、最长 188.8s，全部覆盖候选文字；你之前确认的裁决不变。
 
+### 一键应用 ASR 字幕 + 字幕自动写到音频文件夹
+
+- 冲突区上方新增“一键应用整份 ASR 字幕”按钮：主 ASR 的引擎一个、校验 ASR 的引擎一个；点击后会确认“覆盖人工选择”，然后本组全部 needs_review 冲突统一采用该引擎的候选文本，清空待确认队列，并自动继续翻译、总结。
+- 批次顶部新增“整批应用 Qwen3 字幕” / “整批应用 Whisper 字幕”：对全批所有有冲突的组做同样的事，并自动开始继续处理。
+- 每个组处理完成（以及组详情里的“保存到音频文件夹”）时，会把最终字幕写到每个源音频所在目录（重复音频的每个成员目录都写）：
+  `<音频同名>.original.srt`（原文字幕）、`<音频同名>.zh.srt`（中文翻译）、`<音频同名>.bilingual.srt`（双语）。
+- `group.exported_subtitles` 记录文件/目录与时间，页面的“音频文件夹内的字幕”区会列出实际写入路径；`POST /api/batches/{bid}/groups/{gid}/export-subtitles` 可手动重写。
+- 现有批次已立即补写：音声目录 24 个 .srt、EX 目录 12 个 .srt（每音频 3 份）。
+
 ---
 
 ### 独立窗口桌面版（AudioStoryStudioDesktop.exe）
@@ -266,7 +275,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               23 个 unittest
+├─ tests\               26 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -364,7 +373,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-23 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归。
+26 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录。
 
 已在本机做过端到端验证（data/test_input）：
 

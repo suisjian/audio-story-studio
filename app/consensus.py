@@ -403,6 +403,35 @@ def resolve_unit(consensus: dict[str, Any], unit_id: str, choice: str,
     return unit
 
 
+def apply_engine_to_conflicts(consensus: dict[str, Any], engine: str) -> int:
+    """Use one ASR engine's text for every pending/confirmed reviewable conflict.
+
+    This is the bulk version of resolve_unit: it clears the review queue so the
+    caller can re-run translation/summary with the chosen subtitle text.
+    """
+    pe = consensus.get('primary_engine')
+    se = consensus.get('secondary_engine')
+    if engine == pe:
+        field, source = 'primary_text', 'primary'
+    elif engine == se:
+        field, source = 'secondary_text', 'secondary'
+    else:
+        raise ValueError('这个引擎不在本组双 ASR 校验中')
+    changed = 0
+    for u in consensus.get('units') or []:
+        if not u.get('needs_review'):
+            continue
+        u['final_text'] = str(u.get(field) or '').strip()
+        u['final_source'] = source
+        u['reviewed'] = True
+        u['needs_review'] = False
+        u['bulk_applied'] = engine
+        changed += 1
+    rebuild_stats(consensus)
+    consensus.setdefault('stats', {})['bulk_applied_engine'] = engine
+    return changed
+
+
 def srt_cues_from_consensus(consensus: dict[str, Any]) -> list[dict[str, Any]]:
     cues = []
     for u in consensus.get('units', []):

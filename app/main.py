@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import config, pipeline
-from .consensus import public_conflicts, resolve_unit, write_consensus_files
+from .consensus import apply_engine_to_conflicts, public_conflicts, resolve_unit, write_consensus_files
+from .subtitle_export import export_group_subtitles
 from .store import atomic_write_json, store
 
 ROOT_DIR = config.ROOT_DIR
@@ -527,6 +528,110 @@ def resolve_conflict(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
     store.log(bid, f'{gid}: 人工裁决 {unit_id} -> {u.get("final_source")}')
     store.save(b)
     return {'ok': True, 'unit': u, 'stats': c.get('stats'), 'needs_reprocess': True}
+
+
+@app.post('/api/batches/{bid}/groups/{gid}/apply-asr')
+def apply_asr_to_group(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
+    """Use one ASR engine's text for all reviewable conflicts in this group."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '批次正在处理，等完成后才能一键应用 ASR 字幕')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    engine = str(payload.get('engine') or '')
+    cp = store.group_dir(bid, gid) / 'consensus.json'
+    if not cp.exists():
+        raise HTTPException(400, '还没有双 ASR 共识结果')
+    c = json.loads(cp.read_text(encoding='utf-8'))
+    try:
+        changed = apply_engine_to_conflicts(c, engine)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not changed:
+        raise HTTPException(400, '本组没有可一键应用的冲突')
+    gd = store.group_dir(bid, gid)
+    write_consensus_files(gd, c)
+    g['conflict_count'] = int(c.get('stats', {}).get('unresolved') or 0)
+    g.setdefault('stats', {})['consensus'] = c.get('stats')
+    st = g.setdefault('stages', {})
+    st.pop('translate', None)
+    st.pop('summary', None)
+    g['status'] = 'pending'
+    g['error'] = None
+    b['status'] = 'partial'
+    b['notice'] = f'已一键应用 {engine} 字幕到本组全部冲突。请点击“继续处理”重新翻译与总结。'
+    b['stats']['done'] = sum(1 for x in b.get('groups', []) if x.get('status') == 'done')
+    b['stats']['conflicts'] = sum(int(x.get('conflict_count') or 0) for x in b.get('groups', []))
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
+    store.log(bid, f'{gid}: 一键应用 {engine} 字幕（{changed} 段冲突）')
+    store.save(b)
+    return {'ok': True, 'changed': changed, 'engine': engine, 'stats': c.get('stats'), 'needs_reprocess': True}
+
+
+@app.post('/api/batches/{bid}/apply-asr')
+def apply_asr_to_batch(bid: str, payload: dict[str, Any] = Body(...)):
+    """Use one ASR engine's text for all reviewable conflicts across the batch."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '批次正在处理，等完成后才能一键应用 ASR 字幕')
+    engine = str(payload.get('engine') or '')
+    if engine not in ('qwen3', 'whisper'):
+        raise HTTPException(400, 'engine 必须是 qwen3 或 whisper')
+    total = 0
+    groups_touched: list[str] = []
+    for g in b.get('groups', []):
+        cp = store.group_dir(bid, g.get('id', '')) / 'consensus.json'
+        if not cp.exists():
+            continue
+        try:
+            c = json.loads(cp.read_text(encoding='utf-8'))
+            changed = apply_engine_to_conflicts(c, engine)
+        except (ValueError, Exception):
+            continue
+        if not changed:
+            continue
+        write_consensus_files(store.group_dir(bid, g['id']), c)
+        g['conflict_count'] = int(c.get('stats', {}).get('unresolved') or 0)
+        g.setdefault('stats', {})['consensus'] = c.get('stats')
+        st = g.setdefault('stages', {})
+        st.pop('translate', None)
+        st.pop('summary', None)
+        g['status'] = 'pending'
+        g['error'] = None
+        total += changed
+        groups_touched.append(g['id'])
+    if not total:
+        raise HTTPException(400, '本批没有可一键应用的冲突')
+    b['status'] = 'partial'
+    b['notice'] = f'已一键应用 {engine} 字幕到整批冲突。请点击“继续处理”重新翻译与总结。'
+    b['stats']['done'] = sum(1 for x in b.get('groups', []) if x.get('status') == 'done')
+    b['stats']['conflicts'] = sum(int(x.get('conflict_count') or 0) for x in b.get('groups', []))
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
+    store.log(bid, f'一键应用 {engine} 字幕（全批 {len(groups_touched)} 组 / {total} 段冲突）')
+    store.save(b)
+    return {'ok': True, 'changed': total, 'groups': groups_touched, 'engine': engine, 'needs_reprocess': True}
+
+
+@app.post('/api/batches/{bid}/groups/{gid}/export-subtitles')
+def export_group_subtitles_to_audio(bid: str, gid: str):
+    """Manually copy this group's final subtitles next to its source audio."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    rec = export_group_subtitles(store.group_dir(bid, gid), b, g)
+    if not rec.get('files'):
+        raise HTTPException(400, '还没有字幕文件，或没有可写入的音频目录')
+    store.log(bid, f'{gid}: 字幕已保存到音频文件夹（{len(rec["files"])} 个文件）')
+    store.save(b)
+    return {'ok': True, 'exported_subtitles': rec}
 
 
 @app.get('/api/health')

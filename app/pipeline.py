@@ -17,6 +17,7 @@ from .asr_runner import run_engine
 from .llm import LLMError, provider_label, provider_problem
 from .store import atomic_write_json, now_iso, store
 from .subtitles import make_srt, parse_srt
+from .subtitle_export import export_group_subtitles
 from .summarize import save_story, summarize_cues
 from .translate import save_translation_outputs, translate_conflict_choices, translate_cues
 
@@ -620,3 +621,16 @@ def _finalize_batch_counts(batch: dict[str, Any]) -> None:
         batch['status'] = 'done'
     elif failed:
         batch['status'] = 'partial'
+
+    # Copy final subtitles next to the source audio whenever a group is finished.
+    for g in groups:
+        if g.get('status') != 'done':
+            continue
+        try:
+            rec = export_group_subtitles(store.group_dir(batch['id'], g['id']), batch, g)
+            if rec.get('files'):
+                store.log(batch['id'], f'{g["id"]}: 字幕已保存到音频文件夹（{len(rec["files"])} 个文件）')
+            elif rec.get('errors'):
+                store.log(batch['id'], f'{g["id"]}: 保存到音频文件夹失败: {rec["errors"][0]}')
+        except Exception as e:
+            store.log(batch['id'], f'{g["id"]}: 保存到音频文件夹失败: {e}')
