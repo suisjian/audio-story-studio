@@ -1,17 +1,28 @@
 @echo off
+setlocal
 chcp 65001 >nul
+cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8
-cd /d "%~dp0"
-if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" run.py
-) else (
-  where python >nul 2>nul
-  if errorlevel 1 (
-    echo [错误] 没找到 Python。请先安装 Python 3.10+，或按 README 建立 .venv。
-    pause
-    exit /b 1
-  )
-  python run.py
-)
+if not exist ".venv\Scripts\python.exe" goto nopython
+echo Starting Audio Story Studio ...
+echo.
+echo   Open in browser: http://127.0.0.1:8787
+echo   Press Ctrl+C to stop.
+echo.
+".venv\Scripts\python.exe" run.py
+goto end
+
+:nopython
+where python >nul 2>nul
+if errorlevel 1 goto nopython2
+python run.py
+goto end
+
+:nopython2
+echo [ERROR] Python not found. Run the setup described in README.md.
+pause
+exit /b 1
+
+:end
 pause
