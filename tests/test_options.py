@@ -1,0 +1,63 @@
+import unittest
+from unittest.mock import patch
+
+from app.config import DEFAULT_SETTINGS, normalize_batch_options, batch_options_from_settings
+from app.llm import provider_problem
+from app.consensus import public_conflicts
+from app.translate import translate_conflict_choices
+
+
+class OptionTests(unittest.TestCase):
+    def test_normalize(self):
+        o = normalize_batch_options({'asr_count': 1, 'asr_compare': True})
+        self.assertEqual(o['asr_count'], 1)
+        self.assertFalse(o['asr_compare'])
+        o = normalize_batch_options({'asr_count': '2', 'asr_compare': True, 'translation_provider': 'local',
+                                     'do_summary': True, 'summary_provider': 'inherit'})
+        self.assertEqual(o['asr_count'], 2)
+        self.assertTrue(o['asr_compare'])
+        self.assertEqual(o['translation_provider'], 'local')
+        self.assertEqual(normalize_batch_options({'translation_provider': 'nonsense'})['translation_provider'], 'deepseek')
+
+    def test_defaults(self):
+        s = dict(DEFAULT_SETTINGS)
+        s.update({'asr_count': 2, 'asr_compare': False, 'translation_provider': 'local', 'do_summary': False,
+                  'summary_provider': 'local'})
+        o = batch_options_from_settings(s)
+        self.assertEqual(o['asr_compare'], False)
+        self.assertEqual(o['translation_provider'], 'local')
+        self.assertFalse(o['do_summary'])
+
+    def test_provider_problem(self):
+        s = dict(DEFAULT_SETTINGS)
+        self.assertIsNotNone(provider_problem(s, 'deepseek'))
+        s['deepseek_api_key'] = 'x'
+        self.assertIsNone(provider_problem(s, 'deepseek'))
+        s['local_llm_model'] = ''
+        self.assertIsNotNone(provider_problem(s, 'local'))
+        s['local_llm_model'] = 'qwen2.5:7b'
+        self.assertIsNone(provider_problem(s, 'local'))
+
+    def test_translate_conflict_choices(self):
+        c = {'units': [
+            {'id': 'u1', 'needs_review': True, 'start': 0.0, 'end': 1.0, 'primary_text': 'A', 'secondary_text': 'B'},
+            {'id': 'u2', 'needs_review': True, 'start': 1.0, 'end': 2.0, 'primary_text': 'B', 'secondary_text': 'C'},
+            {'id': 'u3', 'needs_review': False, 'start': 2.0, 'end': 3.0, 'primary_text': 'D', 'secondary_text': ''},
+        ]}
+        def fake_translate(cues, settings, **kw):
+            return [{'start': 0, 'end': 1, 'text': '译:' + q['text'], 'original': q['text']} for q in cues]
+        with patch('app.translate.translate_cues', side_effect=fake_translate):
+            info = translate_conflict_choices(c, dict(DEFAULT_SETTINGS), provider='deepseek')
+        self.assertEqual(info['units'], 2)
+        self.assertEqual(info['texts'], 3)  # A, B, C (B reused)
+        self.assertEqual(c['units'][0]['primary_text_zh'], '译:A')
+        self.assertEqual(c['units'][0]['secondary_text_zh'], '译:B')
+        self.assertEqual(c['units'][1]['primary_text_zh'], '译:B')
+        self.assertEqual(c['units'][1]['secondary_text_zh'], '译:C')
+        self.assertNotIn('primary_text_zh', c['units'][2])
+        pub = public_conflicts({'units': [dict(c['units'][0], reviewed=False, final_text='A', final_source='primary')]})
+        self.assertEqual(pub[0]['primary_text_zh'], '译:A')
+
+
+if __name__ == '__main__':
+    unittest.main()

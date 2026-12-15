@@ -51,7 +51,13 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         if k == 'deepseek_api_key':
             if v:
                 clean[k] = str(v).strip()
+        elif k == 'local_llm_api_key':
+            if v:
+                clean[k] = str(v).strip()
         elif k == 'clear_api_key':
+            if v:
+                clean[k] = True
+        elif k == 'clear_local_api_key':
             if v:
                 clean[k] = True
         elif k in allowed:
@@ -64,8 +70,13 @@ def put_settings(payload: dict[str, Any] = Body(...)):
     s.update({k: v for k, v in clean.items() if k in allowed})
     if clean.get('clear_api_key'):
         s['deepseek_api_key'] = ''
+    if clean.get('clear_local_api_key'):
+        s['local_llm_api_key'] = ''
     if s.get('primary_engine') not in (s.get('asr_engines') or []):
         s['primary_engine'] = (s.get('asr_engines') or ['whisper'])[0]
+    norm = config.normalize_batch_options(s)
+    for k, v in norm.items():
+        s[k] = v
     config.save_settings(s)
     return config.public_settings()
 
@@ -241,6 +252,7 @@ def get_batch(bid: str):
         raise HTTPException(404, '批次不存在')
     out = copy.deepcopy(b)
     out['running'] = pipeline.is_running(bid)
+    out['options'] = config.get_batch_options(b, config.load_settings())
     for g in out.get('groups', []):
         g['outputs'] = _group_outputs(bid, g['id'])
     return out
@@ -288,6 +300,92 @@ def group_file(bid: str, gid: str, name: str):
     if gd not in p.parents or not p.exists():
         raise HTTPException(404, '文件不存在')
     return FileResponse(str(p), filename=name)
+
+
+@app.post('/api/batches/{bid}/options')
+def set_batch_options(bid: str, payload: dict[str, Any] = Body(...)):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '正在处理，不能修改选项')
+    settings = config.load_settings()
+    old = config.get_batch_options(b, settings)
+    merged = dict(old)
+    for k in ('asr_count', 'asr_compare', 'translation_provider', 'do_summary', 'summary_provider'):
+        if k in payload:
+            merged[k] = payload[k]
+    new = config.normalize_batch_options(merged)
+    enabled = [e for e in (settings.get('asr_engines') or []) if e in ('whisper', 'qwen3')]
+    if new['asr_count'] == 2 and len(enabled) < 2:
+        raise HTTPException(400, '选择了 2 次 ASR，但设置里只启用了一个引擎。请先在设置里启用 Whisper 和 Qwen3-ASR 两个引擎。')
+    if old == new:
+        b['options'] = new
+        store.save(b)
+        return {'ok': True, 'changed': False, 'options': new}
+    b['options'] = new
+
+    if (old.get('asr_count') != new.get('asr_count')) or (old.get('asr_compare') != new.get('asr_compare')):
+        level = 'asr'
+    elif old.get('translation_provider') != new.get('translation_provider'):
+        level = 'translate'
+    else:
+        level = 'summary'
+
+    for g in b.get('groups', []):
+        gd = store.group_dir(bid, g['id'])
+        stages = g.setdefault('stages', {})
+        names: list[str] = []
+        if level == 'asr':
+            for k in ('consensus', 'conflict_translate', 'translate', 'summary'):
+                stages.pop(k, None)
+            names = ['consensus.json', 'conflicts.json', 'original.srt', 'translated.srt', 'bilingual.srt',
+                     'translation.json', 'translation_qa.json', 'story.json', 'story.md']
+            g['stats'] = {}
+            g['conflict_count'] = 0
+            g['agreement_rate'] = None
+        elif level == 'translate':
+            for k in ('conflict_translate', 'translate', 'summary'):
+                stages.pop(k, None)
+            names = ['translated.srt', 'bilingual.srt', 'translation.json', 'translation_qa.json',
+                     'story.json', 'story.md']
+            g.get('stats', {}).pop('translation', None)
+            # force translating candidate conflicts again with the new provider
+            cp = gd / 'consensus.json'
+            if cp.exists():
+                try:
+                    c = json.loads(cp.read_text(encoding='utf-8'))
+                    for u in c.get('units', []):
+                        u.pop('primary_text_zh', None)
+                        u.pop('secondary_text_zh', None)
+                    write_consensus_files(gd, c)
+                except Exception:
+                    pass
+        else:  # only summary toggle / summary provider changed
+            stages.pop('summary', None)
+            names = ['story.json', 'story.md']
+        for fn in names:
+            try:
+                p = gd / fn
+                if p.exists():
+                    p.unlink()
+            except Exception:
+                pass
+        g['title'] = None
+        g['status'] = 'pending'
+        g['error'] = None
+        store.log(bid, f'{g["id"]}: 选项变更（{level}）→ 已清空对应下游阶段')
+    b['status'] = 'ready'
+    b['error'] = None
+    b['notice'] = '选项已更新，点击“继续处理”重新运行受影响的阶段。'
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
+    b['stats']['done'] = 0
+    b['stats']['failed'] = 0
+    if level == 'asr':
+        b['stats']['conflicts'] = 0
+    store.log(bid, '批次选项已更新: ' + json.dumps(new, ensure_ascii=False))
+    store.save(b)
+    return {'ok': True, 'changed': True, 'options': new, 'invalidated': level}
 
 
 @app.post('/api/batches/{bid}/process')
@@ -371,6 +469,6 @@ def resolve_conflict(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
 @app.get('/api/health')
 def health():
     s = config.load_settings()
-    return {'ok': True, 'version': '0.1.0',
+    return {'ok': True, 'version': '0.2.0',
             'ffmpeg': s.get('ffmpeg_path'), 'ffprobe': s.get('ffprobe_path'),
             'asr_python': s.get('asr_python') or sys.executable}

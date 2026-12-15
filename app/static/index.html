@@ -87,6 +87,33 @@
       </div>
     </div>
 
+    <div class="batch-options" id="batchOptions">
+      <div class="bo-title">本批次流程选项</div>
+      <div class="bo-grid">
+        <label>ASR 次数
+          <select id="optAsrCount"><option value="1">1 次</option><option value="2">2 次</option></select>
+        </label>
+        <label class="bo-check"><input type="checkbox" id="optCompare"> 两次 ASR 互相对比</label>
+        <label>翻译
+          <select id="optTranslationProvider">
+            <option value="deepseek">DeepSeek API</option>
+            <option value="local">本地小模型</option>
+            <option value="none">不翻译</option>
+          </select>
+        </label>
+        <label class="bo-check"><input type="checkbox" id="optDoSummary"> 生成故事总结</label>
+        <label>总结接口
+          <select id="optSummaryProvider">
+            <option value="inherit">跟随翻译</option>
+            <option value="deepseek">DeepSeek API</option>
+            <option value="local">本地小模型</option>
+          </select>
+        </label>
+        <button class="btn accent small" id="btnApplyOptions" type="button">应用并继续处理</button>
+      </div>
+      <p class="bo-hint" id="optHint">修改选项会清掉对应的下游结果。开启双 ASR 对比后，冲突候选的两边都会翻译成中文供你对照。</p>
+    </div>
+
     <div class="progress-card">
       <div class="progress-top">
         <strong id="phaseText">准备中</strong>
@@ -155,6 +182,42 @@
         </div>
         <p class="muted small">两个都开：主 ASR 提供时间轴，副 ASR 逐段校验。只开一个就是单人模式（不做校验）。</p>
       </div>
+      <div class="form-section">
+        <h3>默认处理流程（用于新批次）</h3>
+        <div class="two-col">
+          <label class="field"><span>ASR 次数</span>
+            <select id="setAsrCount"><option value="1">1 次（更快）</option><option value="2">2 次（更稳）</option></select>
+          </label>
+          <label class="field"><span>翻译方式</span>
+            <select id="setTranslationProvider">
+              <option value="deepseek">DeepSeek API</option>
+              <option value="local">本地小模型（OpenAI 兼容）</option>
+              <option value="none">不翻译</option>
+            </select>
+          </label>
+        </div>
+        <div class="check-row">
+          <label><input type="checkbox" id="setAsrCompare"> 两次 ASR 互相对比（看差异段落）</label>
+          <label><input type="checkbox" id="setDoSummary"> 生成故事总结</label>
+        </div>
+        <label class="field"><span>总结接口</span>
+          <select id="setSummaryProvider">
+            <option value="inherit">跟随翻译（翻译关闭时用 DeepSeek API）</option>
+            <option value="deepseek">DeepSeek API</option>
+            <option value="local">本地小模型</option>
+          </select>
+        </label>
+      </div>
+      <details class="advanced">
+        <summary>本地小模型设置（OpenAI 兼容接口，Ollama / LM Studio 等）</summary>
+        <div class="two-col">
+          <label class="field"><span>Base URL</span><input id="setLocalBase" type="text" placeholder="http://127.0.0.1:11434/v1"></label>
+          <label class="field"><span>模型名称</span><input id="setLocalModel" type="text" placeholder="qwen2.5:7b"></label>
+        </div>
+        <label class="field"><span>API Key（可选）<small id="localKeyHint"></small></span><input id="setLocalKey" type="password" placeholder="留空则保持现有 Key（本地服务通常不需要）" autocomplete="off"></label>
+        <div class="form-line"><button class="btn ghost small" id="btnClearLocalKey" type="button">清除本地 API Key</button></div>
+        <p class="muted small">本地小模型走 OpenAI 兼容的 /chat/completions 接口，例如 Ollama 的 http://127.0.0.1:11434/v1 或 LM Studio 的 http://127.0.0.1:1234/v1。模型需要先在对应工具里下载好。</p>
+      </details>
       <details class="advanced">
         <summary>高级：模型与 Python 运行环境</summary>
         <label class="field"><span>ASR Python 解释器 <small>— 需要装有 torch / whisper / qwen_asr</small></span><input id="setAsrPython" type="text"></label>

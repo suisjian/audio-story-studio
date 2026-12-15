@@ -11,19 +11,87 @@ class LLMError(RuntimeError):
     pass
 
 
+PROVIDER_LABELS = {
+    'deepseek': 'DeepSeek API',
+    'local': '本地小模型（OpenAI 兼容）',
+}
+
+
+def provider_label(provider: str | None) -> str:
+    return PROVIDER_LABELS.get(provider or 'deepseek', str(provider))
+
+
+def provider_problem(settings: dict[str, Any], provider: str) -> str | None:
+    """Return a human-readable configuration problem, or None if the provider looks configured."""
+    if provider == 'deepseek':
+        if not str(settings.get('deepseek_api_key') or '').strip():
+            return '未配置 DeepSeek API Key'
+        if not str(settings.get('deepseek_base_url') or '').strip():
+            return '未配置 DeepSeek Base URL'
+        if not str(settings.get('deepseek_model') or '').strip():
+            return '未配置 DeepSeek 模型名'
+        return None
+    if provider == 'local':
+        if not str(settings.get('local_llm_base_url') or '').strip():
+            return '未配置本地模型的 Base URL（OpenAI 兼容，如 http://127.0.0.1:11434/v1）'
+        if not str(settings.get('local_llm_model') or '').strip():
+            return '未配置本地模型名（例如 qwen2.5:3b）'
+        return None
+    return f'未知的 LLM 提供方: {provider}'
+
+
+def _profile(settings: dict[str, Any], provider: str) -> dict[str, Any]:
+    provider = provider or 'deepseek'
+    if provider == 'deepseek':
+        return {
+            'name': 'deepseek',
+            'base_url': str(settings.get('deepseek_base_url') or 'https://api.deepseek.com').rstrip('/'),
+            'api_key': str(settings.get('deepseek_api_key') or '').strip(),
+            'model': str(settings.get('deepseek_model') or 'deepseek-v4-flash'),
+            'temperature': float(settings.get('deepseek_temperature', 0.2)),
+        }
+    if provider == 'local':
+        return {
+            'name': 'local',
+            'base_url': str(settings.get('local_llm_base_url') or '').rstrip('/'),
+            'api_key': str(settings.get('local_llm_api_key') or '').strip(),
+            'model': str(settings.get('local_llm_model') or ''),
+            'temperature': float(settings.get('local_llm_temperature', settings.get('deepseek_temperature', 0.2))),
+        }
+    raise LLMError('未知的 LLM 提供方: ' + str(provider))
+
+
+def _post_chat(profile: dict[str, Any], body: dict[str, Any], timeout: int) -> str:
+    headers = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Accept': 'application/json',
+        'User-Agent': 'audio-story-studio/0.1',
+    }
+    if profile.get('api_key'):
+        headers['Authorization'] = 'Bearer ' + profile['api_key']
+    data = json.dumps(body, ensure_ascii=False).encode('utf-8')
+    req = urllib.request.Request(profile['base_url'].rstrip('/') + '/chat/completions', data=data, method='POST', headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode('utf-8', 'replace')
+    parsed = json.loads(raw)
+    content = (parsed.get('choices') or [{}])[0].get('message', {}).get('content') or ''
+    if not content.strip():
+        raise LLMError(provider_label(profile['name']) + ' 返回了空 content')
+    return content
+
+
 def chat(settings: dict[str, Any], messages: list[dict[str, str]], *,
          temperature: float | None = None, max_tokens: int = 4096,
-         json_mode: bool = True, timeout: int = 180) -> str:
-    key = str(settings.get('deepseek_api_key') or '').strip()
-    if not key:
-        raise LLMError('还没有配置 DeepSeek API Key，请先在设置里填写。')
-    base = str(settings.get('deepseek_base_url') or 'https://api.deepseek.com').rstrip('/')
-    url = base + '/chat/completions'
-    model = str(settings.get('deepseek_model') or 'deepseek-v4-flash')
+         json_mode: bool = True, timeout: int = 180,
+         provider: str = 'deepseek') -> str:
+    profile = _profile(settings, provider)
+    problem = provider_problem(settings, provider)
+    if problem:
+        raise LLMError(problem)
     body: dict[str, Any] = {
-        'model': model,
+        'model': profile['model'],
         'messages': messages,
-        'temperature': float(settings.get('deepseek_temperature', 0.2) if temperature is None else temperature),
+        'temperature': float(profile['temperature'] if temperature is None else temperature),
         'max_tokens': int(max_tokens),
         'stream': False,
     }
@@ -31,27 +99,23 @@ def chat(settings: dict[str, Any], messages: list[dict[str, str]], *,
         body['response_format'] = {'type': 'json_object'}
     data = json.dumps(body, ensure_ascii=False).encode('utf-8')
     last_err: Exception | None = None
+    use_json_format = bool(json_mode)
     for attempt in range(3):
-        req = urllib.request.Request(url, data=data, method='POST', headers={
-            'Authorization': 'Bearer ' + key,
-            'Content-Type': 'application/json; charset=utf-8',
-            'Accept': 'application/json',
-            'User-Agent': 'audio-story-studio/0.1',
-        })
+        if not use_json_format:
+            body.pop('response_format', None)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode('utf-8', 'replace')
-            parsed = json.loads(raw)
-            content = parsed['choices'][0]['message'].get('content') or ''
-            if not content.strip():
-                raise LLMError('DeepSeek 返回了空 content')
-            return content
+            return _post_chat(profile, body, timeout)
         except urllib.error.HTTPError as e:
             try:
                 errbody = e.read().decode('utf-8', 'replace')[:500]
             except Exception:
                 errbody = ''
-            last_err = LLMError(f'DeepSeek API HTTP {e.code}: {errbody}')
+            last_err = LLMError(f'{provider_label(profile["name"])} HTTP {e.code}: {errbody}')
+            # Some OpenAI-compatible local servers don't implement response_format.
+            # Retry once without it when the server rejects the request.
+            if use_json_format and e.code in (400, 422):
+                use_json_format = False
+                continue
             if e.code not in (408, 409, 425, 429, 500, 502, 503, 504):
                 break
         except Exception as e:

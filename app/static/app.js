@@ -12,7 +12,8 @@
     settings: null,
     pollBusy: false,
     uploadBusy: false,
-    toastTimer: null
+    toastTimer: null,
+    optionsDirty: false
   };
 
   function $(sel) { return document.querySelector(sel); }
@@ -119,7 +120,7 @@
       if (n === 'asr:whisper' && !('asr:whisper' in st)) continue;
       if (n === 'asr:qwen3' && !('asr:qwen3' in st)) continue;
       var label = n.indexOf('asr:') === 0 ? (n === 'asr:whisper' ? 'Whisper' : 'Qwen3') : (STAGE_LABEL[n] || n);
-      var cls = st[n] === 'done' ? 'ok' : ((g.status === 'failed') ? 'err' : '');
+      var cls = st[n] === 'done' ? 'ok' : (st[n] === 'skipped' ? 'skip' : ((g.status === 'failed') ? 'err' : ''));
       html += '<span class="' + cls + '">' + esc(label) + '</span>';
     }
     html += '</div>';
@@ -203,6 +204,53 @@
     else if (b.status === 'done') btn.textContent = '已完成';
     else btn.textContent = '继续处理';
     byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
+    fillBatchOptions(b, running);
+  }
+
+  function fillBatchOptions(b, running) {
+    var o = b.options || {};
+    if (!state.optionsDirty) {
+      byId('optAsrCount').value = String(o.asr_count || 2);
+      byId('optCompare').checked = !!o.asr_compare;
+      byId('optTranslationProvider').value = o.translation_provider || 'deepseek';
+      byId('optDoSummary').checked = o.do_summary !== false;
+      byId('optSummaryProvider').value = o.summary_provider || 'inherit';
+    }
+    var locked = !!running || !b.groups || !b.groups.length;
+    var ids = ['optAsrCount', 'optCompare', 'optTranslationProvider', 'optDoSummary', 'optSummaryProvider', 'btnApplyOptions'];
+    for (var i = 0; i < ids.length; i++) byId(ids[i]).disabled = locked;
+    if (!locked) {
+      byId('optCompare').disabled = byId('optAsrCount').value === '1';
+      if (byId('optDoSummary').checked === false) byId('optSummaryProvider').disabled = true;
+    }
+  }
+
+  function readBatchOptionsUi() {
+    var count = Number(byId('optAsrCount').value) === 1 ? 1 : 2;
+    return {
+      asr_count: count,
+      asr_compare: count === 2 ? !!byId('optCompare').checked : false,
+      translation_provider: byId('optTranslationProvider').value,
+      do_summary: !!byId('optDoSummary').checked,
+      summary_provider: byId('optSummaryProvider').value
+    };
+  }
+
+  async function applyBatchOptions() {
+    if (!state.currentId) return;
+    try {
+      byId('btnApplyOptions').disabled = true;
+      var r = await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/options', readBatchOptionsUi());
+      state.optionsDirty = false;
+      toast(r.changed ? '选项已更新，正在重新处理受影响的阶段…' : '选项没有变化，继续处理');
+      await refreshCurrent();
+      await api('/api/batches/' + encodeURIComponent(state.currentId) + '/process', {method: 'POST'});
+      await loadBatches();
+      await refreshCurrent();
+    } catch (e) {
+      toast('应用选项失败：' + e.message);
+      var btn = byId('btnApplyOptions'); if (btn) btn.disabled = false;
+    }
   }
 
   function renderGroupList() {
@@ -289,6 +337,13 @@
     return h;
   }
 
+  function choiceZhHtml(zh, hasOriginal) {
+    if (!hasOriginal) return '';
+    zh = String(zh || '').trim();
+    if (zh) return '<span class="choice-zh">中文：' + esc(zh) + '</span>';
+    return '<span class="choice-zh missing">中文译文待生成</span>';
+  }
+
   function conflictItemHtml(u, consensus) {
     var pe = consensus.primary_engine || '主 ASR';
     var se = consensus.secondary_engine || '校验 ASR';
@@ -305,10 +360,10 @@
     h += '<div class="conflict-choices">';
     h += '<button type="button" class="choice' + (chosenPrimary ? ' chosen' : '') + (u.primary_text ? '' : ' empty-text') + '" data-resolve-choice="primary">' +
       '<span class="choice-label">主 ASR · ' + esc(ENGINE_LABEL[pe] || pe) + '</span><span class="choice-text">' +
-      esc(u.primary_text || '（主 ASR 这里没有文字）') + '</span></button>';
+      esc(u.primary_text || '（主 ASR 这里没有文字）') + '</span>' + choiceZhHtml(u.primary_text_zh, !!u.primary_text) + '</button>';
     h += '<button type="button" class="choice' + (chosenSecondary ? ' chosen' : '') + (u.secondary_text ? '' : ' empty-text') + '" data-resolve-choice="secondary">' +
       '<span class="choice-label">校验 ASR · ' + esc(ENGINE_LABEL[se] || se) + '</span><span class="choice-text">' +
-      esc(u.secondary_text || '（校验 ASR 这里没有文字）') + '</span></button></div>';
+      esc(u.secondary_text || '（校验 ASR 这里没有文字）') + '</span>' + choiceZhHtml(u.secondary_text_zh, !!u.secondary_text) + '</button></div>';
     h += '<div class="custom-row"><input class="custom-input" type="text" placeholder="或输入你确认后的文本…" value="' +
       (u.reviewed && u.final_source === 'custom' ? esc(u.final_text || '') : '') + '">' +
       '<button type="button" class="btn tiny ghost" data-resolve-choice="custom">用自定义文本</button></div>';
@@ -332,13 +387,18 @@
     var c = detail.consensus;
     var us = detail.conflicts || [];
     var st = c.stats || {};
+    if (c.comparison_enabled === false) {
+      return '<div class="gd-block"><h3>双 ASR 校验</h3><div class="hint">本批次未开启 ASR 对比：原文直接采用主 ASR（' +
+        esc(ENGINE_LABEL[c.primary_engine] || c.primary_engine) + '）的文本，没有待确认段落。' +
+        (c.available_engines && c.available_engines.length > 1 ? '（两次 ASR 的结果都已保存）' : '') + '</div></div>';
+    }
     var h = '<div class="gd-block"><div class="conflict-headline"><h3>双 ASR 校验 · 待确认段落</h3>' +
       '<span class="legend">主 ' + esc(ENGINE_LABEL[c.primary_engine] || c.primary_engine) + ' · 校验 ' +
       esc(ENGINE_LABEL[c.secondary_engine] || c.secondary_engine || '无') + '</span></div>' +
       '<div class="hint">共 ' + esc(st.total || 0) + ' 段，' + esc(st.agree || 0) + ' 段一致，' +
       esc((st.minor || 0) + (st.conflict || 0)) + ' 段有差异，' + esc(st.secondary_only || 0) + ' 段只在副 ASR 出现，' +
       '当前未确认 ' + esc(st.unresolved == null ? us.length : st.unresolved) + ' 段。' +
-      '选一个版本或输入你自己的文本；保存后请点“继续处理”重新翻译与总结。</div>';
+      '下方每个候选都有中文译文可对照（原文在上面，中文在下面）。选一个版本或输入你自己的文本；保存后请点“继续处理”重新翻译与总结。</div>';
     if (!us.length) {
       h += '<div class="hint" style="margin-top:8px">两套 ASR 在原文层全部一致，没有待确认段落。</div></div>';
       return h;
@@ -457,6 +517,7 @@
 
   async function selectBatch(id, scroll) {
     state.currentId = id;
+    state.optionsDirty = false;
     state.selectedGid = null;
     state.detail = null;
     state.detailGid = null;
@@ -616,6 +677,16 @@
     byId('setFfprobe').value = s.ffprobe_path || '';
     byId('setApiKey').value = '';
     byId('keyHint').textContent = s.deepseek_api_key_set ? ('已设置 · ' + s.deepseek_api_key_hint) : '未设置';
+    byId('setAsrCount').value = String(s.asr_count || 2);
+    byId('setAsrCompare').checked = s.asr_compare !== false;
+    byId('setTranslationProvider').value = s.translation_provider || 'deepseek';
+    byId('setDoSummary').checked = s.do_summary !== false;
+    byId('setSummaryProvider').value = s.summary_provider || 'inherit';
+    byId('setLocalBase').value = s.local_llm_base_url || '';
+    byId('setLocalModel').value = s.local_llm_model || '';
+    byId('setLocalKey').value = '';
+    byId('localKeyHint').textContent = s.local_llm_api_key_set ? ('已设置 · ' + s.local_llm_api_key_hint) : '未设置';
+    byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
   }
 
   async function openSettings() {
@@ -646,10 +717,19 @@
       qwen_asr_dir: byId('setQwenDir').value.trim(),
       qwen_aligner_dir: byId('setAlignerDir').value.trim(),
       ffmpeg_path: byId('setFfmpeg').value.trim(),
-      ffprobe_path: byId('setFfprobe').value.trim()
+      ffprobe_path: byId('setFfprobe').value.trim(),
+      asr_count: Number(byId('setAsrCount').value) === 1 ? 1 : 2,
+      asr_compare: byId('setAsrCount').value === '2' ? !!byId('setAsrCompare').checked : false,
+      translation_provider: byId('setTranslationProvider').value,
+      do_summary: !!byId('setDoSummary').checked,
+      summary_provider: byId('setSummaryProvider').value,
+      local_llm_base_url: byId('setLocalBase').value.trim(),
+      local_llm_model: byId('setLocalModel').value.trim()
     };
     var k = byId('setApiKey').value.trim();
     if (k) payload.deepseek_api_key = k;
+    var lk = byId('setLocalKey').value.trim();
+    if (lk) payload.local_llm_api_key = lk;
     try {
       byId('settingsStatus').textContent = '正在保存…';
       var s = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
@@ -666,6 +746,15 @@
       state.settings = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({clear_api_key: true})});
       fillSettingsForm(state.settings);
       toast('已清除 API Key');
+    } catch (e) { toast('清除失败：' + e.message); }
+  }
+
+  async function clearLocalKey() {
+    if (!confirm('确定要清除本地小模型的 API Key 吗？')) return;
+    try {
+      state.settings = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({clear_local_api_key: true})});
+      fillSettingsForm(state.settings);
+      toast('已清除本地 API Key');
     } catch (e) { toast('清除失败：' + e.message); }
   }
 
@@ -708,6 +797,24 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSettings(); });
     byId('btnSaveSettings').addEventListener('click', saveSettings);
     byId('btnClearKey').addEventListener('click', clearKey);
+    byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
+    byId('setAsrCount').addEventListener('change', function () {
+      byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
+      if (byId('setAsrCount').value === '1') byId('setAsrCompare').checked = false;
+    });
+
+    ['optAsrCount', 'optCompare', 'optTranslationProvider', 'optDoSummary', 'optSummaryProvider'].forEach(function (id) {
+      byId(id).addEventListener('change', function () {
+        state.optionsDirty = true;
+        if (id === 'optAsrCount') {
+          var one = byId('optAsrCount').value === '1';
+          byId('optCompare').disabled = one;
+          if (one) byId('optCompare').checked = false;
+        }
+        if (id === 'optDoSummary') byId('optSummaryProvider').disabled = !byId('optDoSummary').checked;
+      });
+    });
+    byId('btnApplyOptions').addEventListener('click', applyBatchOptions);
 
     byId('btnScanPath').addEventListener('click', startScanByPath);
     byId('pathInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startScanByPath(); });

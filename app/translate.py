@@ -52,7 +52,7 @@ def _batch_messages(batch: list[dict[str, Any]], glossary: str = '') -> list[dic
 
 def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
                    progress: Callable[[int, int], None] | None = None,
-                   glossary: str = '') -> list[dict[str, Any]]:
+                   glossary: str = '', provider: str = 'deepseek') -> list[dict[str, Any]]:
     if not cues:
         return []
     max_chars = int(settings.get('translate_batch_chars') or 5000)
@@ -65,7 +65,7 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
         for attempt in range(3):
             last_out = chat(settings, _batch_messages(batch, glossary),
                             max_tokens=min(8000, 500 + len(batch) * 120),
-                            temperature=0.2 if attempt == 0 else 0.1)
+                            temperature=0.2 if attempt == 0 else 0.1, provider=provider)
             try:
                 data = extract_json(last_out)
             except Exception:
@@ -91,7 +91,7 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
         if missing:
             retry_msg = _batch_messages(missing, glossary)
             retry_msg.append({'role': 'user', 'content': '上次输出漏了这些 id：' + ','.join(str(x['id']) for x in missing) + '。请只返回这些条目的 JSON。'})
-            out2 = chat(settings, retry_msg, max_tokens=min(6000, 300 + len(missing) * 120))
+            out2 = chat(settings, retry_msg, max_tokens=min(6000, 300 + len(missing) * 120), provider=provider)
             try:
                 data2 = extract_json(out2)
                 for it in (data2.get('translations') if isinstance(data2, dict) else []) or []:
@@ -152,3 +152,37 @@ def save_translation_outputs(group_dir: str | Path, original_cues: list[dict[str
     qa = qa_translations(original_cues, translated)
     (gd / 'translation_qa.json').write_text(json.dumps(qa, ensure_ascii=False, indent=2), encoding='utf-8')
     return qa
+
+def translate_conflict_choices(consensus: dict[str, Any], settings: dict[str, Any],
+                               provider: str = 'deepseek') -> dict[str, Any]:
+    """Translate BOTH candidate texts for every reviewable conflict.
+
+    The user may not read the source language; showing the Chinese meaning of
+    each candidate lets them choose without guessing. Results are stored back on
+    each consensus unit as primary_text_zh / secondary_text_zh.
+    """
+    units = consensus.get('units') or []
+    todo = [u for u in units if u.get('needs_review') and (str(u.get('primary_text') or '').strip() or str(u.get('secondary_text') or '').strip())]
+    if not todo:
+        return {'units': 0, 'texts': 0}
+    unique: dict[str, int] = {}
+    cues: list[dict[str, Any]] = []
+    for u in todo:
+        for field in ('primary_text', 'secondary_text'):
+            txt = str(u.get(field) or '').strip()
+            if txt and txt not in unique:
+                unique[txt] = len(cues) + 1
+                cues.append({'start': float(u.get('start', 0)), 'end': float(u.get('end', 0)), 'text': txt})
+    translated = translate_cues(cues, settings, provider=provider)
+    by_index: dict[int, str] = {}
+    for i, t in enumerate(translated, 1):
+        by_index[i] = str(t.get('text') or '').strip()
+    zh: dict[str, str] = {}
+    for txt, idx in unique.items():
+        zh[txt] = by_index.get(idx, '')
+    for u in todo:
+        pt = str(u.get('primary_text') or '').strip()
+        st = str(u.get('secondary_text') or '').strip()
+        u['primary_text_zh'] = zh.get(pt, '') if pt else ''
+        u['secondary_text_zh'] = zh.get(st, '') if st else ''
+    return {'units': len(todo), 'texts': len(cues)}

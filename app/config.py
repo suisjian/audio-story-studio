@@ -34,6 +34,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'consensus_accept': 0.92,
     'consensus_minor': 0.72,
     'summary_chunk_chars': 5000,
+    # Workflow options (defaults for new batches; each batch snapshots its own copy).
+    'asr_count': 2,                 # 1 or 2
+    'asr_compare': True,            # only meaningful when asr_count == 2
+    'translation_provider': 'deepseek',  # deepseek | local | none
+    'do_summary': True,
+    'summary_provider': 'inherit',  # inherit | deepseek | local
+    'local_llm_base_url': 'http://127.0.0.1:11434/v1',
+    'local_llm_model': '',
+    'local_llm_api_key': '',
+    'local_llm_temperature': 0.2,
     'ffmpeg_path': '',
     'ffprobe_path': '',
     'max_upload_mb': 4096,
@@ -103,23 +113,79 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     key = s.pop('deepseek_api_key', '') or ''
     s['deepseek_api_key_set'] = bool(key)
     s['deepseek_api_key_hint'] = ('***' + key[-4:]) if key else ''
+    lkey = s.pop('local_llm_api_key', '') or ''
+    s['local_llm_api_key_set'] = bool(lkey)
+    s['local_llm_api_key_hint'] = ('***' + lkey[-4:]) if lkey else ''
     return s
 
 
 def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
     settings = load_settings()
     for key, value in payload.items():
-        if key == 'deepseek_api_key':
+        if key in ('deepseek_api_key', 'local_llm_api_key'):
             if value:  # empty means keep the existing key
                 settings[key] = str(value).strip()
             continue
         if key in DEFAULT_SETTINGS:
             settings[key] = value
-    if 'clear_api_key' in payload and payload.get('clear_api_key'):
+    if payload.get('clear_api_key'):
         settings['deepseek_api_key'] = ''
+    if payload.get('clear_local_api_key'):
+        settings['local_llm_api_key'] = ''
+    for k, v in normalize_batch_options(settings).items():
+        settings[k] = v
     save_settings(settings)
     return settings
 
 
 def has_deepseek_key() -> bool:
     return bool(str(load_settings().get('deepseek_api_key') or '').strip())
+
+def _as_bool(v: Any, default: bool = True) -> bool:
+    if v is None:
+        return default
+    if isinstance(v, str):
+        return v.strip().lower() not in ('', '0', 'false', 'no', 'off')
+    return bool(v)
+
+
+def normalize_batch_options(opts: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate/sanitise the five per-batch workflow options."""
+    o = dict(opts or {})
+    try:
+        count = 2 if int(o.get('asr_count', 2)) >= 2 else 1
+    except Exception:
+        count = 2
+    compare = _as_bool(o.get('asr_compare', True), True) and count == 2
+    tp = str(o.get('translation_provider') or 'deepseek')
+    if tp not in ('deepseek', 'local', 'none'):
+        tp = 'deepseek'
+    sp = str(o.get('summary_provider') or 'inherit')
+    if sp not in ('inherit', 'deepseek', 'local'):
+        sp = 'inherit'
+    return {
+        'asr_count': count,
+        'asr_compare': compare,
+        'translation_provider': tp,
+        'do_summary': _as_bool(o.get('do_summary', True), True),
+        'summary_provider': sp,
+    }
+
+
+def batch_options_from_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    s = settings or load_settings()
+    return normalize_batch_options({
+        'asr_count': s.get('asr_count', 2),
+        'asr_compare': s.get('asr_compare', True),
+        'translation_provider': s.get('translation_provider', 'deepseek'),
+        'do_summary': s.get('do_summary', True),
+        'summary_provider': s.get('summary_provider', 'inherit'),
+    })
+
+
+def get_batch_options(batch: dict[str, Any], settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return a batch's options, falling back to settings defaults for old batches."""
+    opts = batch.get('options')
+    if not isinstance(opts, dict):
+        return batch_options_from_settings(settings)
+    return normalize_batch_options(opts)

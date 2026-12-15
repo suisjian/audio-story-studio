@@ -300,3 +300,17 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
   main { padding-top: 18px; }
   .footer { flex-direction: column; gap: 4px; }
 }
+
+
+/* workflow options */
+.batch-options { margin-top: 16px; background: rgba(255, 253, 248, .82); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; }
+.bo-title { font-size: 12px; font-weight: 700; letter-spacing: .05em; color: #4d5c52; margin-bottom: 8px; }
+.bo-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 16px; }
+.bo-grid label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.bo-grid select { border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; background: #fffdf7; font-size: 12px; outline: none; }
+.bo-grid select:focus { border-color: var(--green); }
+.bo-check { cursor: pointer; }
+.bo-hint { margin-top: 8px; font-size: 11px; color: var(--muted); }
+.choice-zh { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(15, 90, 73, .2); font-size: 12.5px; line-height: 1.55; font-weight: 600; color: #185640; white-space: pre-wrap; }
+.choice-zh.missing { color: var(--muted); font-weight: 400; font-style: italic; }
+.stage span.skip { opacity: .55; text-decoration: line-through; }

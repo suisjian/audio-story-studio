@@ -4,8 +4,8 @@
 
 **内容去重 → 原语言字幕 → 双 ASR 共识校验 → 中文翻译 → 故事总结档案**
 
-本地运行（FastAPI + 本机网页）。只有“翻译”和“故事总结”会把字幕文本发给 DeepSeek。
-当前版本：0.1.0（MVP）。
+本地运行（FastAPI + 本机网页）。只有“翻译”和“故事总结”会把字幕文本发给所选的语言模型接口（DeepSeek API 或本地 OpenAI 兼容小模型）。
+当前版本：0.2.0（工作流可配置）。
 
 ---
 
@@ -21,6 +21,51 @@
    可以在右上角“设置”里修改。
 
 注意：不要同时用 pyvideotrans GUI / autotool 跑同一批文件——Whisper + Qwen3-ASR 会占满 CUDA 显存。
+
+---
+
+## 这版新增：流程自主选择 + 冲突候选中文对照
+
+### 1. 两种层面都能选
+
+- **全局默认**：右上角“设置 → 默认处理流程（用于新批次）”里设好，新扫描/新上传的批次会快照一份。
+- **每个批次单独改**：批次页顶部有一行“本批次流程选项”，可随时修改；点“应用并继续处理”保存并继续跑。
+
+可选项目：
+
+| 选项 | 可选值 | 说明 |
+|---|---|---|
+| ASR 次数 | 1 / 2 | 1 次只用主 ASR；2 次会跑两个已启用的 ASR |
+| 两次 ASR 对比 | 开 / 关 | 仅 2 次时有意义。关掉 = 两个结果都保存，但原文字幕直接用主 ASR，不做比对、不标冲突 |
+| 翻译方式 | DeepSeek API / 本地小模型 / 不翻译 | 本地小模型走 OpenAI 兼容接口 |
+| 是否生成故事总结 | 开 / 关 | 关掉后总结阶段标为 skipped |
+| 总结接口 | 跟随翻译 / DeepSeek API / 本地小模型 | 翻译和总结可用不同服务；跟随翻译且翻译关闭时用 DeepSeek |
+
+修改选项时不会白白重跑已经做完的步骤：改 ASR 次数/对比会清掉 consensus 及下游（已有 ASR 结果文件会复用，只补缺的模型）；改翻译只清翻译及下游；只改总结开关/provider 就只清 summary。清掉的内容会在点“应用并继续处理”后重新生成。
+
+选 2 次 ASR 但设置里只勾了一个引擎，会明确报错；可以到设置里勾上两个，或把 ASR 次数改回 1。服务未配置（比如 DeepSeek Key 没填）时，识别和已有阶段的结果会保留，页面顶部会提示缺少哪个 provider。
+
+### 2. 本地小模型（OpenAI 兼容）
+
+设置 → “本地小模型设置”里填：
+
+- Base URL：例如 Ollama 是 http://127.0.0.1:11434/v1 ，LM Studio 是 http://127.0.0.1:1234/v1 ；
+- 模型名称：例如你在 Ollama 里 pull 的那个模型名（qwen2.5:7b、qwen3:4b 等，按你本机实际为准）；
+- API Key：可选，本地服务通常不用。
+
+实现走 /chat/completions。如果本地服务不支持 response_format 的 json_object，会收到 400/422 后自动去掉 response_format 再重试。**这台机器目前没有运行 Ollama/LM Studio，也没装本地翻译模型**；需要你先启动对应服务并 pull 一个模型，否则选本地会提示未配置模型名。DeepSeek 与本地 provider 不要混为同一种 Key：清理本地 Key 有独立按钮。
+
+### 3. 冲突候选的中文对照（重点）
+
+双 ASR 对比时，一个冲突段落会有两边候选原文。现在流水线在正常翻译完成后、总结之前多做一步：
+
+- 对每个 needs_review 段落的 primary_text 和 secondary_text 分别翻译成简体中文（相同文本会去重只翻一次）；
+- 写回 consensus.json 每个 unit 的 primary_text_zh / secondary_text_zh；
+- conflicts.json / 界面里，两个候选按钮下方都会显示“中文：...” ，上面保留原语言原文；
+- 你直接看中文的两种意思选“主 ASR / 校验 ASR”，或输入自定义文本（建议确认后）；
+- 翻译方式选成“不翻译”时，候选中文不会生成。
+
+这一步在阶段里记为 conflict_translate。保存人工裁决后照旧会清掉 translate/summary，点“继续处理”会重新翻译并总结；候选译文会随 consensus 保留。
 
 ---
 
@@ -78,14 +123,14 @@
 
 ### 4. 翻译与质量检查（app/translate.py）
 
-- 从 consensus 后的 original.srt 分批（默认 ≤40 条、≤5000 字符）发给 DeepSeek，要求按 id 一对一返回 JSON。缺 id 会补请求一次；JSON 格式错误会重试最多 3 次。
+- 从 consensus 后的 original.srt 分批（默认 ≤40 条、≤5000 字符）发给所选翻译 provider（DeepSeek 或本地小模型），要求按 id 一对一返回 JSON。缺 id 会补请求一次；JSON 格式错误会重试最多 3 次。
 - 产出 translated.srt、bilingual.srt、translation.json。
 - **译文层不做投票**。只做确定性的翻译 QA：空译文、数字不一致、长度比例异常 → translation_qa.json，界面显示。
 - 不翻译时，原文字幕和共识结果仍然会保存。
 
 ### 5. 分块故事总结（app/summarize.py）
 
-1. **分块记笔记**：把（优先）中文字幕按 ≤5000 字符切块，逐块让 DeepSeek 提取 events / characters / topics / quotes（只依据文本，不猜）；
+1. **分块记笔记**：把（优先）中文字幕按 ≤5000 字符切块，逐块让所选总结 provider 提取 events / characters / topics / quotes（只依据文本，不猜）；
 2. **汇总**：把所有分块笔记合并发给模型，生成 JSON：title、logline、synopsis、characters[]、plot[]（带 cues 编号范围）、highlights[]、tags[]、content_warnings[]；
 3. **程序校验时间引用**：模型只能写 cues: "12-20" 这样的字幕编号；后端根据 cue 编号反查时间并算 time_label；无效编号的条目会丢弃并记入 warnings。不会让模型凭空写 mm:ss；
 4. 写出 story.json 与可读的 story.md；
@@ -202,6 +247,8 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - qwen_asr_dir、qwen_aligner_dir。
 - deepseek_model（默认 deepseek-v4-flash）、deepseek_base_url、deepseek_api_key。
 - translate_batch_cues / translate_batch_chars、summary_chunk_chars。
+- 流程默认值：asr_count（1/2）、asr_compare、translation_provider（deepseek/local/none）、do_summary、summary_provider（inherit/deepseek/local）。
+- 本地模型：local_llm_base_url、local_llm_model、local_llm_api_key、local_llm_temperature。
 
 可以在右上角“设置”弹窗改，或者直接改 data/settings.json 后刷新 / 重启。
 
@@ -214,6 +261,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - POST /api/batches/create-upload {name} → POST /api/batches/{id}/upload?rel=... → POST /api/batches/{id}/scan-uploaded {auto_process}
 - GET /api/batches、GET /api/batches/{id}
 - GET /api/batches/{id}/groups/{gid} —— 组详情（consensus/story/conflicts/QA 等）
+- POST /api/batches/{id}/options {asr_count?, asr_compare?, translation_provider?, do_summary?, summary_provider?} —— 修改本批次流程选项并清空受影响的阶段
 - GET /api/batches/{id}/groups/{gid}/files/{name} —— 下载输出
 - POST /api/batches/{id}/process —— 继续 / 重试
 - POST /api/batches/{id}/groups/{gid}/resolve {unit_id, choice, text?} —— 人工裁决；choice: primary / secondary / custom / drop
@@ -229,15 +277,17 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-8 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染。
+13 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退。
 
 已在本机做过端到端验证（data/test_input）：
 
 - 4 个文件（clip45.wav / clip45.mp3 / clip45.m4a / short20.wav）→ 去重成 2 个唯一组，前三个相关度 0.998～0.999；
 - 双 ASR 跑 45s + 20s 两段 → 原字 SRT → 翻译 → 故事 JSON/MD；
 - 人工裁决 1 条冲突 → 重新翻译、总结 → 批次 done（2/2 成功）；
+- 新流程回归：批次扫描后改成 1 次 ASR、关闭对比、关闭总结 → 只跑 Qwen3、无冲突、无 story；再打开总结只重跑总结；再改回 2 次 ASR + 对比 → 补跑 Whisper、生成 7 段冲突，并且每段候选都写入了 primary_text_zh / secondary_text_zh；
 - 上传文件夹接口和本机路径扫描接口都有实际请求验证。
 - 验证时把 pyVideoTrans 的 DeepSeek Key 填进了本地 data/settings.json（不在源码里）。
+- 本机未安装/启动 Ollama 或 LM Studio，本地模型路径只用 mock HTTP 服务验证了请求与回退逻辑，没有实测真实本地翻译质量。
 
 ---
 
@@ -246,7 +296,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 1. **还没有**：VAD 过滤、人声/伴奏分离、说话人分离、左右声道各自 ASR 后合并。
 2. 共识只是字符相似度阈值 + 人工审阅；没有第三模型投票。改 primary / 语言 / 阈值后，对已有 consensus 的旧组不会自动重算（新批次生效）；需要新批次或删掉该组再跑。
 3. 一次只跑一个 worker；进度是轮询，不支持中途取消。
-4. 仅向 DeepSeek 发送翻译 / 总结所需的字幕文本；ASR 全本地。不要提交 data/ 到 GitHub（有 Key、原文/译文、上传音频）。
+4. 翻译 / 总结所需的字幕文本会发给所选 provider（DeepSeek 或本地 OpenAI 兼容服务）；ASR 全本地。不要提交 data/ 到 GitHub（有 Key、原文/译文、上传音频）。
 5. 音频内容版权、R18/R15 等分级与传播限制，需要你自己确认；软件只是处理工具。
 6. 当前总结默认用中文（translated.srt）。如果译文不对，可以手动改 translated.srt 后重跑；若要重新生成总结，删掉 story.json 点“继续处理”。
 

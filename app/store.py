@@ -51,6 +51,7 @@ class Store:
                 'source': str(source),
                 'kind': kind,
                 'created_at': now_iso(),
+                'options': config.batch_options_from_settings(),
                 'status': 'uploading' if kind == 'upload' else 'queued_scan',
                 'progress': {'phase': 'init', 'done': 0, 'total': 0},
                 'groups': [],

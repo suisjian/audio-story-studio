@@ -236,6 +236,7 @@ def build_consensus(primary_payload: dict[str, Any], secondary_payload: dict[str
     }
     return {
         'version': 1,
+        'comparison_enabled': True,
         'primary_engine': primary_engine,
         'secondary_engine': secondary_engine,
         'thresholds': {'accept': accept, 'minor': minor},
@@ -252,7 +253,8 @@ def public_conflicts(consensus: dict[str, Any]) -> list[dict[str, Any]]:
         if u.get('needs_review'):
             out.append({k: u.get(k) for k in ('id', 'start', 'end', 'kind', 'similarity',
                                               'primary_text', 'secondary_text', 'final_text',
-                                              'final_source', 'reviewed')})
+                                              'final_source', 'reviewed',
+                                              'primary_text_zh', 'secondary_text_zh')})
     return out
 
 

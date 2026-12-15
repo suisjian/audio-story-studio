@@ -14,11 +14,11 @@ from . import consensus as consensus_mod
 from . import dedupe
 from .audio_analysis import analyze_channels, prepare_wav
 from .asr_runner import run_engine
-from .llm import LLMError
+from .llm import LLMError, provider_label, provider_problem
 from .store import atomic_write_json, now_iso, store
 from .subtitles import make_srt, parse_srt
 from .summarize import save_story, summarize_cues
-from .translate import save_translation_outputs, translate_cues
+from .translate import save_translation_outputs, translate_conflict_choices, translate_cues
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix='pipeline')
 _guard = threading.Lock()
@@ -224,6 +224,8 @@ def _process_batch(bid: str) -> None:
     if batch is None:
         return
     settings = config.load_settings()
+    options = config.get_batch_options(batch, settings)
+    batch['options'] = options
     ffmpeg = settings.get('ffmpeg_path') or ''
     batch['status'] = 'processing'
     batch['error'] = None
@@ -237,14 +239,28 @@ def _process_batch(bid: str) -> None:
         store.save(batch)
         return
 
-    engines = [e for e in (settings.get('asr_engines') or []) if e in ('whisper', 'qwen3')]
-    if not engines:
+    available = [e for e in (settings.get('asr_engines') or []) if e in ('whisper', 'qwen3')]
+    if not available:
         batch['status'] = 'failed'
         batch['error'] = '没有启用任何 ASR 引擎。'
         store.save(batch)
         return
-    primary = settings.get('primary_engine') if settings.get('primary_engine') in engines else engines[0]
-    secondary = next((e for e in engines if e != primary), None)
+    primary = settings.get('primary_engine') if settings.get('primary_engine') in available else available[0]
+    secondary = next((e for e in available if e != primary), None)
+    opts = options
+    asr_count = int(opts.get('asr_count') or 2)
+    if asr_count == 2 and secondary is None:
+        batch['status'] = 'failed'
+        batch['error'] = '本批次选择了“2 次 ASR”，但设置里只启用了 1 个 ASR 引擎。请到设置里启用第二个引擎，或把 ASR 次数改为 1。'
+        store.save(batch)
+        return
+    compare = bool(opts.get('asr_compare')) and asr_count == 2 and secondary is not None
+    opts['asr_compare'] = compare
+    engines = [primary] + ([secondary] if asr_count == 2 and secondary else [])
+    trans_provider = opts.get('translation_provider') or 'deepseek'
+    do_summary = bool(opts.get('do_summary', True))
+    sum_setting = opts.get('summary_provider') or 'inherit'
+    summary_provider = (trans_provider if trans_provider != 'none' else 'deepseek') if sum_setting == 'inherit' else sum_setting
 
     # A retry after a failed attempt should retry failed groups; completed
     # stages are still skipped below via group['stages'].
@@ -365,8 +381,8 @@ def _process_batch(bid: str) -> None:
         cpath = gd / 'consensus.json'
         if 'consensus' in g.get('stages', {}) and cpath.exists():
             continue
-        if not secondary:
-            # single-engine fallback: wrap the primary units as unverified
+        if not compare:
+            # 单次 ASR，或两次 ASR 但用户关闭了对比：使用主 ASR 的文本作为原文。
             try:
                 payload = json.loads((gd / f'asr_{primary}.json').read_text(encoding='utf-8'))
                 units = consensus_mod.units_for_engine(payload, primary, float(g['representative']['duration']))
@@ -377,7 +393,9 @@ def _process_batch(bid: str) -> None:
                                'primary_text': u['text'], 'secondary_text': '',
                                'final_text': u['text'], 'final_source': 'primary',
                                'reviewed': False, 'needs_review': False})
-                c = {'version': 1, 'primary_engine': primary, 'secondary_engine': None,
+                c = {'version': 1, 'comparison_enabled': False,
+                     'primary_engine': primary, 'secondary_engine': None,
+                     'available_engines': engines,
                      'thresholds': {}, 'duration': float(g['representative']['duration']),
                      'units': cu, 'stats': {'total': len(cu), 'agree': 0, 'minor': 0, 'conflict': 0,
                                              'secondary_only': 0, 'unresolved': 0, 'agreement_rate': None},
@@ -386,7 +404,10 @@ def _process_batch(bid: str) -> None:
                 consensus_mod.write_consensus_files(gd, c)
                 g.setdefault('stages', {})['consensus'] = 'done'
                 g.setdefault('stats', {})['consensus'] = c['stats']
-                store.log(bid, f'{g["id"]}: 仅单 ASR（{primary}），未做互相校验')
+                g['conflict_count'] = 0
+                g['agreement_rate'] = None
+                note = '两次 ASR 已运行但关闭了对比' if (asr_count == 2 and secondary) else '单次 ASR'
+                store.log(bid, f'{g["id"]}: {note}（{primary}），直接使用主 ASR 文本')
                 store.save(batch)
             except Exception as e:
                 _mark_group_failed(g, f'共识生成失败: {e}')
@@ -428,68 +449,144 @@ def _process_batch(bid: str) -> None:
     store.save(batch)
 
     # -------- Stage 4: translation --------
-    if not str(settings.get('deepseek_api_key') or '').strip():
-        batch['status'] = 'partial'
-        batch['notice'] = '已完成识别与原文字幕；还没有配置 DeepSeek API Key，翻译和总结暂未运行。'
-        _set_progress(batch, 'needs_key', 0, 0, batch['notice'])
-        store.log(bid, '没有 DeepSeek API Key，停在翻译前。')
-        store.save(batch)
-        _finalize_batch_counts(batch)
-        return
+    def _pending_translation(g: dict[str, Any]) -> bool:
+        return (g.get('status') != 'failed' and 'consensus' in g.get('stages', {})
+                and g.get('stages', {}).get('translate') != 'done')
 
-    for gi, g in enumerate(groups, 1):
-        if g.get('status') == 'failed':
-            continue
-        if 'consensus' not in g.get('stages', {}) or g.get('stages', {}).get('translate') == 'done':
-            continue
-        gd = store.group_dir(bid, g['id'])
-        orig_srt = gd / 'original.srt'
-        if not orig_srt.exists():
-            _mark_group_failed(g, '缺少 original.srt')
+    pending_translation = [g for g in groups if _pending_translation(g)]
+    if trans_provider == 'none':
+        for g in groups:
+            if g.get('status') != 'failed' and 'consensus' in g.get('stages', {}):
+                g.setdefault('stages', {})['translate'] = 'skipped'
+        store.log(bid, '已按选项跳过翻译。')
+        store.save(batch)
+    elif pending_translation:
+        problem = provider_problem(settings, trans_provider)
+        if problem:
+            batch['status'] = 'partial'
+            batch['notice'] = f'已完成识别与原文字幕；翻译服务 {provider_label(trans_provider)} 未就绪：{problem}。配置后点击“继续处理”。'
+            _set_progress(batch, 'needs_key', 0, 0, batch['notice'])
+            store.log(bid, batch['notice'])
             store.save(batch)
-            continue
-        try:
-            _set_progress(batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}：{g["representative"]["rel"]}')
-            cues = parse_srt(orig_srt.read_text(encoding='utf-8'))
-            translated = translate_cues(cues, settings, progress=lambda a, b, gi=gi: _set_progress(
-                batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
-            qa = save_translation_outputs(gd, cues, translated)
-            g.setdefault('stages', {})['translate'] = 'done'
-            g.setdefault('stats', {})['translation'] = {'total': qa.get('total'), 'flagged': qa.get('flagged')}
-            store.save(batch)
-            store.log(bid, f'{g["id"]}: 翻译完成，QA flagged {qa.get("flagged")}/{qa.get("total")}')
-        except Exception as e:
-            _mark_group_failed(g, f'翻译失败: {e}')
-            store.save(batch)
+            _finalize_batch_counts(batch)
+            return
+        for gi, g in enumerate(groups, 1):
+            if not _pending_translation(g):
+                continue
+            gd = store.group_dir(bid, g['id'])
+            orig_srt = gd / 'original.srt'
+            if not orig_srt.exists():
+                _mark_group_failed(g, '缺少 original.srt')
+                store.save(batch)
+                continue
+            try:
+                _set_progress(batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+                cues = parse_srt(orig_srt.read_text(encoding='utf-8'))
+                translated = translate_cues(cues, settings, provider=trans_provider,
+                                            progress=lambda a, b, gi=gi: _set_progress(
+                                                batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
+                qa = save_translation_outputs(gd, cues, translated)
+                g.setdefault('stages', {})['translate'] = 'done'
+                g.setdefault('stats', {})['translation'] = {'total': qa.get('total'), 'flagged': qa.get('flagged'),
+                                                             'provider': trans_provider}
+                store.save(batch)
+                store.log(bid, f'{g["id"]}: 翻译完成（{provider_label(trans_provider)}），QA flagged {qa.get("flagged")}/{qa.get("total")}')
+            except Exception as e:
+                _mark_group_failed(g, f'翻译失败: {e}')
+                store.save(batch)
+
+    # -------- Stage 4b: translate both sides of disputed units --------
+
+    def _needs_conflict_translation(c: dict[str, Any]) -> bool:
+        for u in c.get('units', []):
+            if not u.get('needs_review'):
+                continue
+            pt = str(u.get('primary_text') or '').strip()
+            st = str(u.get('secondary_text') or '').strip()
+            if pt and not str(u.get('primary_text_zh') or '').strip():
+                return True
+            if st and not str(u.get('secondary_text_zh') or '').strip():
+                return True
+        return False
+
+    if compare and trans_provider != 'none':
+        for gi, g in enumerate(groups, 1):
+            if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
+                continue
+            gd = store.group_dir(bid, g['id'])
+            cpath = gd / 'consensus.json'
+            try:
+                c = json.loads(cpath.read_text(encoding='utf-8'))
+                if not _needs_conflict_translation(c):
+                    continue
+                _set_progress(batch, 'conflict_translate', gi - 1, len(groups),
+                              f'翻译冲突候选 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+                info = translate_conflict_choices(c, settings, provider=trans_provider)
+                consensus_mod.write_consensus_files(gd, c)
+                g.setdefault('stages', {})['conflict_translate'] = 'done'
+                store.log(bid, f'{g["id"]}: 冲突候选对照译文完成（{info.get("units")} 段 / {info.get("texts")} 条）')
+                store.save(batch)
+            except Exception as e:
+                _mark_group_failed(g, f'冲突候选翻译失败: {e}')
+                store.save(batch)
 
     # -------- Stage 5: summary --------
-    for gi, g in enumerate(groups, 1):
-        if g.get('status') == 'failed':
-            continue
-        if g.get('stages', {}).get('translate') != 'done' or g.get('stages', {}).get('summary') == 'done':
-            continue
-        gd = store.group_dir(bid, g['id'])
-        try:
-            _set_progress(batch, 'summary', gi - 1, len(groups), f'故事总结 {gi}/{len(groups)}：{g["representative"]["rel"]}')
-            trans_srt = gd / 'translated.srt'
-            src_srt = trans_srt if trans_srt.exists() else gd / 'original.srt'
-            cues = parse_srt(src_srt.read_text(encoding='utf-8'))
-            label = 'translated' if src_srt == trans_srt else 'original'
-            result = summarize_cues(cues, settings, echo=lambda m: store.log(bid, f'{g["id"]} {m}'), source_label=label)
-            save_story(gd, result, fallback_title=g['representative']['rel'])
-            g.setdefault('stages', {})['summary'] = 'done'
-            g['title'] = result['story'].get('title')
+    def _pending_summary(g: dict[str, Any]) -> bool:
+        if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
+            return False
+        if g.get('stages', {}).get('summary') == 'done':
+            return False
+        if trans_provider != 'none' and g.get('stages', {}).get('translate') != 'done':
+            return False
+        return True
+
+    pending_summary = [g for g in groups if _pending_summary(g)]
+    if not do_summary:
+        for g in groups:
+            if g.get('status') != 'failed' and 'consensus' in g.get('stages', {}):
+                g.setdefault('stages', {})['summary'] = 'skipped'
+        store.log(bid, '已按选项跳过故事总结。')
+        store.save(batch)
+    elif pending_summary:
+        problem = provider_problem(settings, summary_provider)
+        if problem:
+            batch['status'] = 'partial'
+            batch['notice'] = '已完成原文字幕与翻译；总结服务 ' + provider_label(summary_provider) + f' 未就绪：{problem}。配置后点击“继续处理”。'
+            _set_progress(batch, 'needs_key', 0, 0, batch['notice'])
+            store.log(bid, batch['notice'])
             store.save(batch)
-            store.log(bid, f'{g["id"]}: 总结完成')
-        except Exception as e:
-            _mark_group_failed(g, f'故事总结失败: {e}')
-            store.save(batch)
+            _finalize_batch_counts(batch)
+            return
+        for gi, g in enumerate(groups, 1):
+            if not _pending_summary(g):
+                continue
+            gd = store.group_dir(bid, g['id'])
+            try:
+                _set_progress(batch, 'summary', gi - 1, len(groups), f'故事总结 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+                trans_srt = gd / 'translated.srt'
+                src_srt = trans_srt if (trans_provider != 'none' and trans_srt.exists()) else gd / 'original.srt'
+                cues = parse_srt(src_srt.read_text(encoding='utf-8'))
+                label = 'translated' if src_srt == trans_srt else 'original'
+                result = summarize_cues(cues, settings, echo=lambda m: store.log(bid, f'{g["id"]} {m}'),
+                                        source_label=label, provider=summary_provider)
+                save_story(gd, result, fallback_title=g['representative']['rel'])
+                g.setdefault('stages', {})['summary'] = 'done'
+                g['title'] = result['story'].get('title')
+                store.save(batch)
+                store.log(bid, f'{g["id"]}: 总结完成（{provider_label(summary_provider)}）')
+            except Exception as e:
+                _mark_group_failed(g, f'故事总结失败: {e}')
+                store.save(batch)
 
     # -------- final status --------
     for g in groups:
         if g.get('status') == 'failed':
             continue
-        needed = ['prep', 'consensus', 'translate', 'summary'] + [f'asr:{e}' for e in engines]
+        needed = ['prep', 'consensus'] + [f'asr:{e}' for e in engines]
+        if trans_provider != 'none':
+            needed.append('translate')
+        if do_summary:
+            needed.append('summary')
         if all(g.get('stages', {}).get(k) == 'done' for k in needed):
             g['status'] = 'done'
         elif g.get('status') != 'failed':

@@ -64,11 +64,12 @@ def _cue_lines(chunk: list[tuple[int, dict[str, Any]]]) -> str:
     return '\n'.join(out)
 
 
-def _call_map(chunk: list[tuple[int, dict[str, Any]]], settings: dict[str, Any], part: int, total: int) -> dict[str, Any]:
+def _call_map(chunk: list[tuple[int, dict[str, Any]]], settings: dict[str, Any], part: int, total: int,
+              provider: str = 'deepseek') -> dict[str, Any]:
     prompt = f'这是第 {part}/{total} 段转写文本：\n' + _cue_lines(chunk)
     out = chat(settings, [{'role': 'system', 'content': SYSTEM_MAP},
                           {'role': 'user', 'content': prompt}],
-               max_tokens=3000)
+               max_tokens=3000, provider=provider)
     try:
         data = extract_json(out)
         if isinstance(data, dict):
@@ -194,7 +195,8 @@ def render_story_md(story: dict[str, Any], fallback_title: str = '') -> str:
 
 def summarize_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
                    echo: Callable[[str], None] | None = None,
-                   source_label: str = 'translated') -> dict[str, Any]:
+                   source_label: str = 'translated',
+                   provider: str = 'deepseek') -> dict[str, Any]:
     if not cues:
         raise ValueError('没有字幕文本，无法生成故事总结')
     max_chars = int(settings.get('summary_chunk_chars') or 5000)
@@ -203,12 +205,12 @@ def summarize_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
     for i, ch in enumerate(chunks, 1):
         if echo:
             echo(f'总结笔记 {i}/{len(chunks)}')
-        note = _call_map(ch, settings, i, len(chunks))
+        note = _call_map(ch, settings, i, len(chunks), provider=provider)
         notes.append({'part': i, 'cue_start': ch[0][0], 'cue_end': ch[-1][0], 'note': note})
     notes_blob = json.dumps({'source_label': source_label, 'notes': notes}, ensure_ascii=False)
     out = chat(settings, [{'role': 'system', 'content': SYSTEM_FINAL},
                           {'role': 'user', 'content': notes_blob}],
-               max_tokens=3500)
+               max_tokens=3500, provider=provider)
     try:
         raw = extract_json(out)
     except Exception:
