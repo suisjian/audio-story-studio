@@ -1,0 +1,180 @@
+#!/usr/bin/env python
+"""Native desktop window for Audio Story Studio.
+
+Uses pywebview (Edge WebView2 on Windows) to render the same UI in a normal
+application window.  All API calls go through an in-process ASGI TestClient:
+no browser, no listening socket and no localhost HTTP interface are used.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT_DIR = Path(__file__).resolve().parent
+FROZEN = bool(getattr(sys, 'frozen', False))
+APP_DIR = Path(sys.executable).resolve().parent if FROZEN else ROOT_DIR
+if FROZEN:
+    os.environ.setdefault('STORY_DATA_DIR', str(APP_DIR / 'data'))
+if str(ROOT_DIR) not in sys.path and not FROZEN:
+    sys.path.insert(0, str(ROOT_DIR))
+
+
+def _load_main_app():
+    from app.main import app
+    return app
+
+
+class DesktopApi:
+    """Small JS-to-Python bridge; methods are exposed as window.pywebview.api.*."""
+
+    def __init__(self) -> None:
+        self._window: Any = None
+        self._client: Any = None
+        self._lock = threading.Lock()
+        self._clip_cache: dict[str, dict[str, Any]] = {}
+
+    def _get_client(self):
+        if self._client is None:
+            from fastapi.testclient import TestClient
+            self._client = TestClient(_load_main_app(), raise_server_exceptions=False)
+        return self._client
+
+    def http_request(self, method: str, url: str, body: Any = None) -> dict[str, Any]:
+        """Run the existing FastAPI routes in-process (ASGI transport, no socket)."""
+        try:
+            content = None
+            headers = {}
+            if isinstance(body, (dict, list)):
+                body = json.dumps(body, ensure_ascii=False)
+            if isinstance(body, str) and body:
+                content = body.encode('utf-8')
+                headers['content-type'] = 'application/json; charset=utf-8'
+            with self._lock:
+                r = self._get_client().request(str(method).upper(), str(url), content=content, headers=headers)
+            return {'status': r.status_code, 'contentType': r.headers.get('content-type', ''), 'text': r.text}
+        except Exception as e:
+            return {'status': 500, 'contentType': 'application/json',
+                    'text': json.dumps({'detail': str(e)}, ensure_ascii=False)}
+
+    def pick_folder(self) -> str | None:
+        try:
+            import webview
+            res = self._window.create_file_dialog(webview.FOLDER_DIALOG)
+            if not res:
+                return None
+            if isinstance(res, (list, tuple)):
+                return str(res[0])
+            return str(res)
+        except Exception as e:
+            print('pick_folder error:', repr(e), flush=True)
+            return None
+
+    def conflict_audio_clip(self, bid: str, gid: str, unit_id: str) -> dict[str, Any]:
+        """Cut a small 16 kHz mono wav for one conflict and return it as a data URL."""
+        try:
+            from app import config
+            from app.store import store
+            b = store.get(bid)
+            if b is None:
+                return {'ok': False, 'error': '批次不存在'}
+            g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+            if g is None:
+                return {'ok': False, 'error': '音频组不存在'}
+            gd = store.group_dir(bid, gid)
+            cp = gd / 'consensus.json'
+            c = json.loads(cp.read_text(encoding='utf-8'))
+            u = next((x for x in c.get('units', []) if x.get('id') == unit_id), None)
+            if u is None:
+                return {'ok': False, 'error': '冲突段不存在'}
+            path = str(g.get('representative', {}).get('path') or '')
+            duration = float(g.get('representative', {}).get('duration') or 0)
+            ffmpeg = str(config.load_settings().get('ffmpeg_path') or '')
+            start = max(0.0, float(u.get('start', 0.0)) - 0.3)
+            end = min(duration, float(u.get('end', 0.0)) + 0.4)
+            if end - start > 60.0:
+                end = start + 60.0
+            key = '%s|%s|%s|%.3f|%.3f' % (bid, gid, unit_id, start, end)
+            if key in self._clip_cache:
+                return self._clip_cache[key]
+            cmd = [ffmpeg, '-v', 'error', '-nostdin', '-ss', '%.3f' % start, '-i', path,
+                   '-t', '%.3f' % (end - start), '-vn', '-ac', '1', '-ar', '16000',
+                   '-c:a', 'pcm_s16le', '-f', 'wav', '-']
+            cp2 = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 timeout=120, creationflags=0x08000000 if os.name == 'nt' else 0)
+            if cp2.returncode != 0 or len(cp2.stdout) < 100:
+                return {'ok': False, 'error': (cp2.stderr or b'').decode('utf-8', 'replace')[-300:] or 'ffmpeg 截取失败'}
+            data_url = 'data:audio/wav;base64,' + base64.b64encode(cp2.stdout).decode('ascii')
+            out = {'ok': True, 'dataUrl': data_url, 'start': round(start, 3), 'end': round(end, 3),
+                   'confidence': 'segment', 'clipped': (float(u.get('end', 0.0)) + 0.4 - start) > 60.0}
+            self._clip_cache[key] = out
+            return out
+        except Exception as e:
+            return {'ok': False, 'error': str(e)}
+
+
+def build_desktop_html() -> str:
+    """Inline index.html + style.css + app.js so the window needs no HTTP server."""
+    base = Path(__file__).resolve().parent
+    html = (base / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
+    css = (base / 'app' / 'static' / 'style.css').read_text(encoding='utf-8')
+    js = (base / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+    html = re.sub(r'<link[^>]+href="[^"]*style\.css[^"]*"[^>]*>', lambda m: '<style>\n' + css + '\n</style>', html, count=1)
+    html = re.sub(r'<script[^>]+src="[^"]*app\.js[^"]*"\s*></script>',
+                  lambda m: '<script>window.__DESKTOP__ = true;</script>\n<script>\n' + js + '\n</script>', html, count=1)
+    return html
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description='Audio Story Studio desktop window (no browser, no localhost API)')
+    ap.add_argument('--smoke-test', action='store_true', help='evaluate a JS probe and close automatically')
+    args = ap.parse_args()
+
+    os.chdir(str(APP_DIR))
+    import webview
+
+    api = DesktopApi()
+    window = webview.create_window(
+        '音频故事档案 · Audio Story Studio',
+        html=build_desktop_html(),
+        js_api=api,
+        width=1440,
+        height=960,
+        min_size=(1000, 640),
+        confirm_close=False,
+        text_select=True,
+    )
+    api._window = window
+
+    if args.smoke_test:
+        def probe():
+            time.sleep(3.0)
+            try:
+                title = window.evaluate_js('document.querySelector("#batchTitle") ? document.querySelector("#batchTitle").textContent : ""')
+                has_bridge = window.evaluate_js('!!(window.pywebview && window.pywebview.api)')
+                test = window.evaluate_js('window.pywebview.api.http_request("GET", "/api/health", null).then(function(r){ window.__smokeHealth = r.status + ":" + (JSON.parse(r.text).version || ""); }); 1')
+                time.sleep(1.0)
+                health = window.evaluate_js('window.__smokeHealth || ""')
+                print('SMOKE', {'title': title, 'has_bridge': has_bridge, 'health': health}, flush=True)
+            except Exception as e:
+                print('SMOKE_ERROR', repr(e), flush=True)
+            try:
+                window.destroy()
+            except Exception:
+                pass
+
+        threading.Thread(target=probe, daemon=True).start()
+
+    webview.start(gui='edgechromium', private_mode=True)
+
+
+if __name__ == '__main__':
+    main()

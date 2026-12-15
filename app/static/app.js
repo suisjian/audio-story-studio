@@ -14,7 +14,8 @@
     uploadBusy: false,
     toastTimer: null,
     optionsDirty: false,
-    audioStopAt: 0
+    audioStopAt: 0,
+    clipCache: {}
   };
 
   function $(sel) { return document.querySelector(sel); }
@@ -26,7 +27,30 @@
     });
   }
 
+  async function desktopApiRequest(url, opt) {
+    opt = opt || {};
+    var method = String(opt.method || 'GET').toUpperCase();
+    var body = null;
+    if (opt.body != null) {
+      if (typeof opt.body === 'string') body = opt.body;
+      else throw new Error('桌面版不支持上传；请用“选择文件夹”或本机路径扫描。');
+    }
+    var r = await window.pywebview.api.http_request(method, url, body);
+    if (r.status >= 400) {
+      var msg = r.status + ' ' + (r.status === 500 ? 'Server Error' : 'Error');
+      try {
+        var j = JSON.parse(r.text || '{}');
+        if (j && j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+      } catch (e) {}
+      throw new Error(msg);
+    }
+    var ct = r.contentType || '';
+    if (ct.indexOf('application/json') >= 0) return JSON.parse(r.text || 'null');
+    return r.text;
+  }
+
   async function api(url, opt) {
+    if (window.__DESKTOP__ && window.pywebview && window.pywebview.api) return await desktopApiRequest(url, opt);
     var res = await fetch(url, opt || {});
     if (!res.ok) {
       var msg = res.status + ' ' + res.statusText;
@@ -406,20 +430,45 @@
       return h;
     }
     var audioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';
-    h += '<div class="conflict-audio"><div class="mini-h">审阅播放器 · 点任意冲突的“▶ 试听此段”跳到对应时间</div>' +
-      '<audio id="conflictAudio" controls preload="metadata" src="' + esc(audioUrl) + '"></audio>' +
-      '<div id="conflictAudioStatus" class="hint">会在该段结尾自动暂停；也可以拖动播放器进度条自己听。</div></div>';
+    var desktopAudio = !!window.__DESKTOP__;
+    h += '<div class="conflict-audio"><div class="mini-h">' +
+      (desktopAudio ? '审阅播放器 · 点任意冲突的“▶ 试听此段”截取该段（含前后少量缓冲）' : '审阅播放器 · 点任意冲突的“▶ 试听此段”跳到对应时间') + '</div>' +
+      '<audio id="conflictAudio" controls preload="' + (desktopAudio ? 'none' : 'metadata') + '"' + (desktopAudio ? '' : ' src="' + esc(audioUrl) + '"') + '></audio>' +
+      '<div id="conflictAudioStatus" class="hint">' + (desktopAudio ? '桌面版直接从本机音频截取这一小段，不走 HTTP 接口。' : '会在该段结尾自动暂停；也可以拖动播放器进度条自己听。') + '</div></div>';
     h += '<div class="conflict-list">';
     for (var i = 0; i < us.length; i++) h += conflictItemHtml(us[i], c);
     h += '</div></div>';
     return h;
   }
 
-  function playConflictRange(start, end) {
+  async function playConflictRange(start, end, unitId) {
     var a = byId('conflictAudio');
     if (!a) { toast('没有找到审阅播放器，请刷新页面。'); return; }
-    state.audioStopAt = Number(end) || 0;
     var st = byId('conflictAudioStatus');
+    if (window.__DESKTOP__) {
+      var key = state.currentId + '|' + state.selectedGid + '|' + (unitId || '');
+      state.clipCache = state.clipCache || {};
+      var clip = state.clipCache[key];
+      try {
+        if (!clip) {
+          if (st) st.textContent = '正在从原音频截取这一段…';
+          clip = await window.pywebview.api.conflict_audio_clip(state.currentId, state.selectedGid, unitId || '');
+          if (!clip || !clip.ok) throw new Error((clip && clip.error) || '截取失败');
+          state.clipCache[key] = clip;
+        }
+        state.audioStopAt = 0;
+        a.src = clip.dataUrl;
+        if (st) st.textContent = '正在试听 ' + fmtTimestamp(clip.start) + ' – ' + fmtTimestamp(clip.end) + '（含前后少量缓冲）';
+        try { a.currentTime = 0; } catch (e) {}
+        var pr = a.play();
+        if (pr && pr.catch) pr.catch(function (err) { toast('播放失败：' + err.message); });
+      } catch (err) {
+        if (st) st.textContent = '无法载入这一段：' + err.message;
+        toast('载入音频片段失败：' + err.message);
+      }
+      return;
+    }
+    state.audioStopAt = Number(end) || 0;
     if (st) st.textContent = '正在试听 ' + fmtTimestamp(start) + ' – ' + fmtTimestamp(end) + '（到段尾自动暂停）';
     var go = function () {
       try { a.currentTime = Number(start) || 0; } catch (e) {}
@@ -516,6 +565,10 @@
           var st = byId('conflictAudioStatus');
           if (st) st.textContent = '本段试听结束，可以继续选择候选或再次试听。';
         }
+      });
+      ca.addEventListener('ended', function () {
+        var st = byId('conflictAudioStatus');
+        if (st) st.textContent = '本段试听结束，可以继续选择候选或再次试听。';
       });
     }
   }
@@ -619,6 +672,7 @@
   }
 
   async function uploadFileList(entriesList) {
+    if (window.__DESKTOP__) { toast('桌面版请用“选择文件夹”或本机路径扫描（直接读原文件，不上传）。'); return; }
     if (state.uploadBusy) { toast('上一次上传还在进行，请稍等。'); return; }
     if (!entriesList.length) { toast('没有找到可识别的音频文件'); return; }
     state.uploadBusy = true;
@@ -818,6 +872,28 @@
     } catch (e) { toast('删除失败：' + e.message); }
   }
 
+  async function chooseDesktopFolder() {
+    try {
+      var p = await window.pywebview.api.pick_folder();
+      if (!p) return;
+      byId('pathInput').value = p;
+      await startScanByPath();
+    } catch (e) { toast('无法打开文件夹选择框：' + e.message); }
+  }
+
+  function setupDesktopUi() {
+    if (!window.__DESKTOP__) return;
+    document.title = '音频故事档案 · Audio Story Studio（桌面版）';
+    var dz = byId('dropzone');
+    if (dz) {
+      var h = dz.querySelector('h2'); if (h) h.textContent = '选择音频文件夹';
+      var ps = dz.querySelectorAll('p');
+      if (ps[0]) ps[0].textContent = '桌面版直接读本机文件夹：不经过浏览器，也不启动本地 HTTP 接口。';
+      if (ps[1]) ps[1].textContent = '点击按钮选择文件夹；也可以直接填本机路径。';
+    }
+    var dirInput = byId('dirInput'); if (dirInput) dirInput.disabled = true;
+  }
+
   function bindEvents() {
     byId('btnRefresh').addEventListener('click', async function () {
       try { await loadBatches(); if (state.currentId) await refreshCurrent(); toast('已刷新'); } catch (e) { toast('刷新失败：' + e.message); }
@@ -851,6 +927,7 @@
     byId('btnScanPath').addEventListener('click', startScanByPath);
     byId('pathInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startScanByPath(); });
     byId('btnPickFolder').addEventListener('click', async function () {
+      if (window.__DESKTOP__) { await chooseDesktopFolder(); return; }
       try {
         var r = await jsonPost('/api/pick-folder', {});
         if (r && r.path) { byId('pathInput').value = r.path; await startScanByPath(); }
@@ -858,7 +935,7 @@
     });
 
     var dirInput = byId('dirInput');
-    byId('btnChooseDir').addEventListener('click', function () { dirInput.click(); });
+    byId('btnChooseDir').addEventListener('click', function () { if (window.__DESKTOP__) chooseDesktopFolder(); else dirInput.click(); });
     dirInput.addEventListener('change', async function (e) {
       var files = Array.prototype.slice.call(e.target.files || []);
       var list = files.map(function (f) { return {file: f, path: f.webkitRelativePath || f.name}; }).filter(function (x) { return isAudioName(x.file.name); });
@@ -867,7 +944,7 @@
     });
 
     var dz = byId('dropzone');
-    dz.addEventListener('click', function (e) { if (e.target && e.target.tagName !== 'BUTTON') dirInput.click(); });
+    dz.addEventListener('click', function (e) { if (e.target && e.target.tagName !== 'BUTTON') { if (window.__DESKTOP__) chooseDesktopFolder(); else dirInput.click(); } });
     dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('drag'); });
     dz.addEventListener('dragleave', function () { dz.classList.remove('drag'); });
     dz.addEventListener('drop', async function (e) {
@@ -900,7 +977,7 @@
     });
     byId('groupDetail').addEventListener('click', function (e) {
       var lb = e.target.closest('[data-listen-start]');
-      if (lb) { playConflictRange(lb.dataset.listenStart, lb.dataset.listenEnd); return; }
+      if (lb) { var ci = lb.closest('.conflict-item'); playConflictRange(lb.dataset.listenStart, lb.dataset.listenEnd, ci ? ci.dataset.unit : ''); return; }
       var b = e.target.closest('[data-resolve-choice]');
       if (!b) return;
       var item = b.closest('.conflict-item');
@@ -922,6 +999,7 @@
 
   async function init() {
     bindEvents();
+    setupDesktopUi();
     try {
       await loadBatches();
       if (state.batches.length) {
@@ -932,6 +1010,13 @@
     setInterval(poll, 2500);
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  function begin() {
+    if (window.__DESKTOP__ && !(window.pywebview && window.pywebview.api)) {
+      window.addEventListener('pywebviewready', init, {once: true});
+      return;
+    }
+    init();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', begin);
+  else begin();
 })();

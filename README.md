@@ -20,6 +20,7 @@
 4. 设置里已经填好你现有的 DeepSeek Key 和 ASR 环境（来自 pyvideotrans 的安装）。
    可以在右上角“设置”里修改。
 5. 也可以直接双击根目录的 AudioStoryStudio.exe（0.3.0 打包版，见下文“exe 版”）。
+6. 如果不想要浏览器 / 本地端口，用根目录的 **AudioStoryStudioDesktop.exe**（独立窗口桌面版，见下文）。
 
 注意：不要同时用 pyvideotrans GUI / autotool 跑同一批文件——Whisper + Qwen3-ASR 会占满 CUDA 显存。
 
@@ -50,6 +51,23 @@
 - 打包用的入口是 exe_entry.py；生成的可执行文件和 build/dist 过程文件已加入 .gitignore，建议通过 GitHub Releases 分发而不是直接 commit 二进制。
 
 ---
+
+### 独立窗口桌面版（AudioStoryStudioDesktop.exe）
+
+- AudioStoryStudioDesktop.exe 是真正的桌面窗口版：双击后弹出一个应用窗口，不打开浏览器，不监听 8787 或任何端口。
+  窗口用 pywebview（Edge WebView2，Windows 自带运行时）渲染，HTML/CSS/JS 已内联；所有业务调用经
+  window.pywebview.api → DesktopApi.http_request → FastAPI TestClient（ASGI 进程内调用），没有本地 HTTP 接口。
+- 使用差异：选文件夹走系统文件夹对话框（点击绿色区域、“选择文件夹”或“浏览…”都会弹），
+  选完直接扫描本机路径，不复制文件；网页版那种“拖入文件夹上传”在桌面版不支持（拖入会提示改用选择文件夹）。
+  其余设置、批次选项、冲突中文对照、裁决、继续处理、日志、下载等与网页版一致。
+- 桌面版“▶ 试听此段”：点击后由进程内 bridge 用 ffmpeg 从原音频截取该冲突前后少量缓冲的
+  16k 单声道 WAV（最多 60 秒），以 data URL 交给 audio 控件；不经过 HTTP。
+  网页版仍然播放整文件并 Range 跳转。
+- exe 中包含 pywebview/pythonnet 等窗口依赖；Windows 需要 WebView2 Runtime（Win11 自带；这台机器已实测可用）。
+  模型、ASR Python 环境和 ffmpeg 同样不包含，仍从 data/settings.json 的路径读取。
+- 重新打包：双击 build_desktop.cmd（等价于 .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean
+  AudioStoryStudioDesktop.spec 然后复制 dist\AudioStoryStudioDesktop.exe 到根目录）。
+  requirements-build.txt 已包含 pyinstaller 和 pywebview。旧的网页版 AudioStoryStudio.exe 仍可继续使用。
 
 ---
 
