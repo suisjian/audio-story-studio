@@ -231,7 +231,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               13 个 unittest
+├─ tests\               15 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -329,7 +329,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-13 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退。
+15 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）。
 
 已在本机做过端到端验证（data/test_input）：
 
