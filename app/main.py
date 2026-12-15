@@ -22,7 +22,19 @@ ROOT_DIR = config.ROOT_DIR
 STATIC_DIR = ROOT_DIR / 'app' / 'static'
 config.init_settings()
 
-app = FastAPI(title='Audio Story Studio', version='0.1.0')
+app = FastAPI(title='Audio Story Studio', version='0.2.0')
+
+
+@app.middleware('http')
+async def no_cache_middleware(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith('/api/') or path == '/':
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Pragma'] = 'no-cache'
+    elif path.startswith('/static/'):
+        response.headers['Cache-Control'] = 'no-cache, max-age=0, must-revalidate'
+    return response
 
 
 @app.get('/')
