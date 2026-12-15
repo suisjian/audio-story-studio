@@ -423,12 +423,13 @@
     var h = '<div class="gd-block"><div class="conflict-headline"><h3>双 ASR 校验 · 待确认段落</h3>' +
       '<span class="legend">主 ' + esc(ENGINE_LABEL[c.primary_engine] || c.primary_engine) + ' · 校验 ' +
       esc(ENGINE_LABEL[c.secondary_engine] || c.secondary_engine || '无') + '</span></div>' +
-      '<div class="hint">共 ' + esc(st.total || 0) + ' 段，' + esc(st.agree || 0) + ' 段一致，' +
-      esc((st.minor || 0) + (st.conflict || 0)) + ' 段有差异，' + esc(st.secondary_only || 0) + ' 段只在副 ASR 出现，' +
-      '当前未确认 ' + esc(st.unresolved == null ? us.length : st.unresolved) + ' 段。' +
+      '<div class="hint">共 ' + esc(st.total || 0) + ' 段：' + esc(st.agree || 0) + ' 段一致，' +
+      esc(st.auto_accepted || 0) + ' 段小差异 / 副 ASR 独有片段已自动采用主 ASR（不再逐条询问），现在只需确认 ' +
+      esc(st.unresolved == null ? us.length : st.unresolved) + ' 段高疑点冲突（相似度低于 ' +
+      esc(st.review_threshold == null ? 0.5 : st.review_threshold) + '）。' +
       '下方每个候选都有中文译文可对照（原文在上面，中文在下面）。选一个版本或输入你自己的文本；保存后请点“继续处理”重新翻译与总结。</div>';
     if (!us.length) {
-      h += '<div class="hint" style="margin-top:8px">两套 ASR 在原文层全部一致，没有待确认段落。</div></div>';
+      h += '<div class="hint" style="margin-top:8px">没有需要人工确认的高疑点冲突。</div></div>';
       return h;
     }
     var audioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';

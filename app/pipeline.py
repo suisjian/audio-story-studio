@@ -425,6 +425,7 @@ def _process_batch(bid: str) -> None:
                 pp, sp, primary, secondary, float(g['representative']['duration']),
                 accept=float(settings.get('consensus_accept') or 0.92),
                 minor=float(settings.get('consensus_minor') or 0.72),
+                review_threshold=float(settings.get('consensus_review') or 0.5),
             )
             consensus_mod.write_consensus_files(gd, c)
             g.setdefault('stages', {})['consensus'] = 'done'

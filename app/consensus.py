@@ -130,9 +130,44 @@ def _overlap_secondary_text(units: list[dict[str, Any]], start: float, end: floa
     return nearest['text']
 
 
+def apply_review_policy(consensus: dict[str, Any], review_threshold: float = 0.5) -> dict[str, Any]:
+    """Keep only high-suspicion conflicts for manual review.
+
+    agree / minor (small edits) / weak conflicts and secondary-only fragments are
+    auto-accepted (primary text, or ignored for secondary-only) instead of
+    bothering the user with hundreds of tiny cards. Existing manual decisions are
+    never overwritten.
+    """
+    units = consensus.get('units') or []
+    threshold = float(review_threshold if review_threshold is not None else 0.5)
+    for u in units:
+        if u.get('reviewed'):
+            continue
+        kind = u.get('kind')
+        if kind == 'conflict' and float(u.get('similarity') or 0.0) < threshold:
+            u['needs_review'] = True
+            u.pop('auto_resolved', None)
+        else:
+            u['needs_review'] = False
+            if kind in ('minor', 'conflict'):
+                u['auto_resolved'] = 'primary'
+            elif kind == 'secondary_only':
+                u['auto_resolved'] = 'ignored_secondary_only'
+            else:
+                u.pop('auto_resolved', None)
+    stats = consensus.setdefault('stats', {})
+    stats['unresolved'] = sum(1 for x in units if x.get('needs_review') and not x.get('reviewed'))
+    stats['auto_accepted'] = sum(1 for x in units if x.get('auto_resolved') and not x.get('reviewed'))
+    stats['review_threshold'] = threshold
+    consensus['review_threshold'] = threshold
+    consensus.setdefault('thresholds', {})['review'] = threshold
+    return stats
+
+
 def build_consensus(primary_payload: dict[str, Any], secondary_payload: dict[str, Any],
                     primary_engine: str, secondary_engine: str, duration: float,
-                    accept: float = 0.92, minor: float = 0.72) -> dict[str, Any]:
+                    accept: float = 0.92, minor: float = 0.72,
+                    review_threshold: float = 0.5) -> dict[str, Any]:
     primary = units_for_engine(primary_payload, primary_engine, duration)
     secondary = units_for_engine(secondary_payload, secondary_engine, duration)
     if not primary:
@@ -234,7 +269,7 @@ def build_consensus(primary_payload: dict[str, Any], secondary_payload: dict[str
         'agreement_rate': round((agree + 0.6 * minor_n) / max(1, total), 3),
         'primary_units': len(primary), 'secondary_units': len(secondary),
     }
-    return {
+    consensus = {
         'version': 1,
         'comparison_enabled': True,
         'primary_engine': primary_engine,
@@ -245,6 +280,8 @@ def build_consensus(primary_payload: dict[str, Any], secondary_payload: dict[str
         'stats': stats,
         'generated_at': datetime.now().astimezone().isoformat(timespec='seconds'),
     }
+    apply_review_policy(consensus, review_threshold)
+    return consensus
 
 
 def public_conflicts(consensus: dict[str, Any]) -> list[dict[str, Any]]:

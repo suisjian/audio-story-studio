@@ -50,13 +50,48 @@ def _batch_messages(batch: list[dict[str, Any]], glossary: str = '') -> list[dic
             {'role': 'user', 'content': '\n'.join(lines)}]
 
 
+def _salvage_translations(text: str) -> dict[int, str]:
+    """Recover complete {"id":..., "text":...} objects from a truncated JSON reply."""
+    out: dict[int, str] = {}
+    s = text or ''
+    dec = json.JSONDecoder()
+    marker = s.find('"translations"')
+    start = s.find('[', marker) if marker >= 0 else s.find('[')
+    if start < 0:
+        return out
+    i = start + 1
+    while i < len(s):
+        while i < len(s) and s[i] in ' \r\n\t,':
+            i += 1
+        if i >= len(s) or s[i] == ']':
+            break
+        try:
+            obj, j = dec.raw_decode(s, i)
+        except Exception:
+            break
+        if not isinstance(obj, dict):
+            break
+        try:
+            iid = int(obj.get('id'))
+        except Exception:
+            iid = None
+        txt = str(obj.get('text') or '').strip()
+        if iid is not None and txt:
+            out[iid] = txt
+        i = j
+    return out
+
+
 def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
                    progress: Callable[[int, int], None] | None = None,
-                   glossary: str = '', provider: str = 'deepseek') -> list[dict[str, Any]]:
+                   glossary: str = '', provider: str = 'deepseek',
+                   max_chars: int | None = None, max_cues: int | None = None) -> list[dict[str, Any]]:
     if not cues:
         return []
-    max_chars = int(settings.get('translate_batch_chars') or 5000)
-    max_cues = int(settings.get('translate_batch_cues') or 40)
+    if max_chars is None:
+        max_chars = int(settings.get('translate_batch_chars') or 5000)
+    if max_cues is None:
+        max_cues = int(settings.get('translate_batch_cues') or 40)
     batches = _batch_cues(cues, max_chars, max_cues)
     result: dict[int, str] = {}
     for bi, batch in enumerate(batches, 1):
@@ -64,7 +99,7 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
         last_out = ''
         for attempt in range(3):
             last_out = chat(settings, _batch_messages(batch, glossary),
-                            max_tokens=min(8000, 500 + len(batch) * 120),
+                            max_tokens=min(8000, 600 + len(batch) * 160),
                             temperature=0.2 if attempt == 0 else 0.1, provider=provider)
             try:
                 data = extract_json(last_out)
@@ -74,7 +109,11 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
                 break
             data = None
         if data is None:
-            raise LLMError('翻译返回不是合法 JSON/结构: ' + last_out[:200])
+            salv = _salvage_translations(last_out)
+            if salv:
+                data = {'translations': [{'id': k, 'text': v} for k, v in salv.items()]}
+        if data is None:
+            raise LLMError('翻译返回不是合法 JSON/结构（长度 ' + str(len(last_out)) + '）: ' + last_out[:200])
         items = data.get('translations')
         local: dict[int, str] = {}
         for it in items:
@@ -94,13 +133,20 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
             out2 = chat(settings, retry_msg, max_tokens=min(6000, 300 + len(missing) * 120), provider=provider)
             try:
                 data2 = extract_json(out2)
-                for it in (data2.get('translations') if isinstance(data2, dict) else []) or []:
-                    i = int(it.get('id'))
+            except Exception:
+                data2 = None
+            if isinstance(data2, dict) and isinstance(data2.get('translations'), list):
+                for it in data2.get('translations') or []:
+                    try:
+                        i = int(it.get('id'))
+                    except Exception:
+                        continue
                     txt = str(it.get('text') or '').strip()
                     if txt:
                         local[i] = txt
-            except Exception:
-                pass
+            else:
+                for i, txt in _salvage_translations(out2).items():
+                    local[i] = txt
         still = [it['id'] for it in batch if it['id'] not in local]
         if still:
             raise LLMError(f'翻译缺少这些条目: {still[:20]}')
@@ -173,7 +219,7 @@ def translate_conflict_choices(consensus: dict[str, Any], settings: dict[str, An
             if txt and txt not in unique:
                 unique[txt] = len(cues) + 1
                 cues.append({'start': float(u.get('start', 0)), 'end': float(u.get('end', 0)), 'text': txt})
-    translated = translate_cues(cues, settings, provider=provider)
+    translated = translate_cues(cues, settings, provider=provider, max_chars=2200, max_cues=20)
     by_index: dict[int, str] = {}
     for i, t in enumerate(translated, 1):
         by_index[i] = str(t.get('text') or '').strip()

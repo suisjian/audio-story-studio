@@ -64,6 +64,14 @@
 - 查看器里 Qwen3 / Whisper 结果有“导出 Word (.docx)”按钮（python-docx 生成：标题、元信息、识别全文段落、时间戳表格，可在桌面版弹另存为对话框；网页版走 /api/batches/{bid}/groups/{gid}/word/{engine} 下载），所有输出还有“另存原文件”。
 - 原来的 /api/.../files/{name} 下载接口保留；网页版也可以走软件内查看器。
 
+### 冲突审阅降噪 + 翻译 JSON 截断修复（0.3.0 后续）
+
+- 之前把几乎每个“小差异”和“副 ASR 独有碎片”都列成待确认，加上同一个副 ASR 段落会被多个主段重叠引用，12 个文件里出现了 803 条待确认（大量重复）。
+- 现在默认 review 阈值 consensus_review=0.5：只有相似度低于 0.5 的高疑点 conflict 才需要人工确认；agree、minor、相似度≥0.5 的 conflict 自动采用主 ASR，副 ASR 独有的碎片自动忽略（默认仍采用主 ASR）。人工已确认的裁决永远保留。
+- 迁移已有批次后，待确认从 803 条降到 145 条（每段 0–29 条；人工已确认的 11 条仍保留为已确认），不再显示重复的 secondary_only 碎片。
+- 冲突候选翻译失败原因：g005 一次请求的候选文本太多时 DeepSeek 返回被截断的 JSON（JSON 结构不完整）导致整个组失败。现在 conflict 候选翻译默认每批最多 20 条 / 2200 字符；也支持从截断输出里回收完整条目（_salvage_translations），只补缺的 id；重试时同样可回收。
+- 迁移脚本只改 consensus 的 needs_review/auto_accepted 等派生标记，不改 final_text，所以已完成的翻译/总结不需要重做；只重跑 g001（有已保存裁决）和 g005（之前失败）留下的阶段。
+
 ---
 
 ### 独立窗口桌面版（AudioStoryStudioDesktop.exe）
@@ -245,7 +253,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               18 个 unittest
+├─ tests\               22 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -343,7 +351,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-18 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出。
+22 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收。
 
 已在本机做过端到端验证（data/test_input）：
 

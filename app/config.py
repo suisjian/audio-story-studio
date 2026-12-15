@@ -35,6 +35,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'translate_batch_cues': 40,
     'consensus_accept': 0.92,
     'consensus_minor': 0.72,
+    'consensus_review': 0.5,       # only conflicts below this similarity need manual review
     'summary_chunk_chars': 5000,
     # Workflow options (defaults for new batches; each batch snapshots its own copy).
     'asr_count': 2,                 # 1 or 2
