@@ -27,7 +27,8 @@ def worker_config(engine: str, settings: dict[str, Any]) -> dict[str, Any]:
         cfg.update({
             'qwen_asr_dir': settings.get('qwen_asr_dir') or '',
             'qwen_aligner_dir': settings.get('qwen_aligner_dir') or '',
-            'qwen_batch_size': 8,
+            'qwen_device': settings.get('qwen_device') or 'cuda',
+            'qwen_batch_size': max(1, min(8, int(settings.get('qwen_batch_size') or 4))),
             'qwen_max_new_tokens': 512,
         })
     return cfg

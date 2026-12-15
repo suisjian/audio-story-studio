@@ -228,6 +228,12 @@
           <label class="field"><span>ForcedAligner 模型目录</span><input id="setAlignerDir" type="text"></label>
         </div>
         <div class="two-col">
+          <label class="field"><span>Qwen3 运行设备</span>
+            <select id="setQwenDevice"><option value="cuda">CUDA（显存，推荐）</option><option value="cpu">CPU（系统内存，慢）</option></select>
+          </label>
+          <label class="field"><span>Qwen3 显存批大小（1–8，显存不够就调小）</span><input id="setQwenBatch" type="number" min="1" max="8" step="1"></label>
+        </div>
+        <div class="two-col">
           <label class="field"><span>ffmpeg.exe</span><input id="setFfmpeg" type="text"></label>
           <label class="field"><span>ffprobe.exe</span><input id="setFfprobe" type="text"></label>
         </div>

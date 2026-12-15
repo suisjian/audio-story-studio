@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app.config import DEFAULT_SETTINGS, normalize_batch_options, batch_options_from_settings
+from app.asr_runner import worker_config
 from app.llm import provider_problem
 from app.consensus import public_conflicts
 from app.translate import translate_conflict_choices
@@ -27,6 +28,17 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(o['asr_compare'], False)
         self.assertEqual(o['translation_provider'], 'local')
         self.assertFalse(o['do_summary'])
+
+    def test_qwen_worker_device_config(self):
+        s = dict(DEFAULT_SETTINGS)
+        s.update({'qwen_device': 'cuda', 'qwen_batch_size': 4})
+        cfg = worker_config('qwen3', s)
+        self.assertEqual(cfg['qwen_device'], 'cuda')
+        self.assertEqual(cfg['qwen_batch_size'], 4)
+        s.update({'qwen_device': 'cpu', 'qwen_batch_size': 99})
+        cfg = worker_config('qwen3', s)
+        self.assertEqual(cfg['qwen_device'], 'cpu')
+        self.assertEqual(cfg['qwen_batch_size'], 8)
 
     def test_provider_problem(self):
         s = dict(DEFAULT_SETTINGS)

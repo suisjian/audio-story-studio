@@ -25,6 +25,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'whisper_device': 'cuda',
     'qwen_asr_dir': '',
     'qwen_aligner_dir': '',
+    'qwen_device': 'cuda',
+    'qwen_batch_size': 4,
     'deepseek_api_key': '',
     'deepseek_base_url': 'https://api.deepseek.com',
     'deepseek_model': 'deepseek-v4-flash',

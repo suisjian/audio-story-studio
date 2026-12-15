@@ -759,6 +759,8 @@
     byId('setWhisperPath').value = s.whisper_model_path || '';
     byId('setQwenDir').value = s.qwen_asr_dir || '';
     byId('setAlignerDir').value = s.qwen_aligner_dir || '';
+    byId('setQwenDevice').value = s.qwen_device || 'cuda';
+    byId('setQwenBatch').value = String(s.qwen_batch_size || 4);
     byId('setFfmpeg').value = s.ffmpeg_path || '';
     byId('setFfprobe').value = s.ffprobe_path || '';
     byId('setApiKey').value = '';
@@ -802,6 +804,8 @@
       whisper_model_path: byId('setWhisperPath').value.trim(),
       qwen_asr_dir: byId('setQwenDir').value.trim(),
       qwen_aligner_dir: byId('setAlignerDir').value.trim(),
+      qwen_device: byId('setQwenDevice').value,
+      qwen_batch_size: Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || 4)),
       ffmpeg_path: byId('setFfmpeg').value.trim(),
       ffprobe_path: byId('setFfprobe').value.trim(),
       asr_count: Number(byId('setAsrCount').value) === 1 ? 1 : 2,

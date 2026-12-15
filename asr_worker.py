@@ -100,14 +100,28 @@ def _run_whisper(job, cfg, ctx):
 
 
 def _load_qwen(cfg):
+    import torch
     from qwen_asr import Qwen3ASRModel
     path = cfg.get('qwen_asr_dir')
     aligner = cfg.get('qwen_aligner_dir') or None
     if not path:
         raise RuntimeError('qwen_asr_dir 未配置')
+    want = str(cfg.get('qwen_device') or 'cuda').strip().lower()
+    device = 'cpu'
+    if want and want != 'cpu' and torch.cuda.is_available():
+        device = want if want.startswith('cuda:') else 'cuda:0'
     kw = {'max_inference_batch_size': int(cfg.get('qwen_batch_size') or 8), 'max_new_tokens': int(cfg.get('qwen_max_new_tokens') or 512)}
-    model = Qwen3ASRModel.from_pretrained(path, forced_aligner=aligner, **kw)
-    return {'model': model}
+    aligner_kw = None
+    if device != 'cpu':
+        # Without device_map PyTorch/Transformers loads these models into system
+        # RAM (float32) and inference runs on CPU. Put them on VRAM just like
+        # Whisper: bf16 on supported cards (RTX 50 series), fp16 otherwise.
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        kw.update({'device_map': device, 'dtype': dtype})
+        aligner_kw = {'device_map': device, 'dtype': dtype}
+    model = Qwen3ASRModel.from_pretrained(path, forced_aligner=aligner,
+                                          forced_aligner_kwargs=aligner_kw, **kw)
+    return {'model': model, 'device': device}
 
 
 def _run_qwen(job, cfg, ctx):
@@ -189,7 +203,7 @@ def main():
         else:
             emit(event='fatal', error='unknown backend: ' + str(backend))
             return 2
-        emit(event='loaded', backend=backend, model=str(loaded_name))
+        emit(event='loaded', backend=backend, model=str(loaded_name), device=str(ctx.get('device') or ''))
     except Exception as e:
         emit(event='fatal', backend=backend, error=str(e), traceback=traceback.format_exc()[-3000:])
         return 3

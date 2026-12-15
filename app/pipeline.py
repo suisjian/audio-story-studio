@@ -317,7 +317,8 @@ def _process_batch(bid: str) -> None:
         def on_event(ev: dict[str, Any], engine=engine, jobs=jobs) -> None:
             typ = ev.get('event')
             if typ == 'loaded':
-                store.log(bid, f'{engine} 模型已载入: {ev.get("model")}')
+                _dev = (' [' + str(ev.get('device')) + ']') if ev.get('device') else ''
+                store.log(bid, f'{engine} 模型已载入: {ev.get("model")}{_dev}')
                 _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'],
                               f'{engine} 模型已载入，开始识别…')
             elif typ == 'job_done':
