@@ -22,7 +22,7 @@ ROOT_DIR = config.ROOT_DIR
 STATIC_DIR = ROOT_DIR / 'app' / 'static'
 config.init_settings()
 
-app = FastAPI(title='Audio Story Studio', version='0.2.0')
+app = FastAPI(title='Audio Story Studio', version='0.3.0')
 
 
 @app.middleware('http')
@@ -300,6 +300,23 @@ def get_group(bid: str, gid: str):
     return out
 
 
+@app.get('/api/batches/{bid}/groups/{gid}/audio')
+def group_audio(bid: str, gid: str):
+    """Serve the representative audio for in-page conflict review (supports Range seeks)."""
+    import mimetypes
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    p = Path(str(g.get('representative', {}).get('path') or ''))
+    if not p.exists() or not p.is_file():
+        raise HTTPException(404, '音频文件不存在')
+    mt = mimetypes.guess_type(str(p))[0] or 'application/octet-stream'
+    return FileResponse(str(p), media_type=mt, headers={'Accept-Ranges': 'bytes'})
+
+
 @app.get('/api/batches/{bid}/groups/{gid}/files/{name}')
 def group_file(bid: str, gid: str, name: str):
     b = store.get(bid)
@@ -473,6 +490,9 @@ def resolve_conflict(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
         g['status'] = 'pending'
     b['status'] = 'partial'
     b['notice'] = '已保存冲突裁决。请点击“继续处理”重新运行翻译和总结。'
+    b['stats']['done'] = sum(1 for x in b.get('groups', []) if x.get('status') == 'done')
+    b['stats']['conflicts'] = sum(int(x.get('conflict_count') or 0) for x in b.get('groups', []))
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
     store.log(bid, f'{gid}: 人工裁决 {unit_id} -> {u.get("final_source")}')
     store.save(b)
     return {'ok': True, 'unit': u, 'stats': c.get('stats'), 'needs_reprocess': True}
@@ -481,6 +501,6 @@ def resolve_conflict(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
 @app.get('/api/health')
 def health():
     s = config.load_settings()
-    return {'ok': True, 'version': '0.2.0',
+    return {'ok': True, 'version': '0.3.0',
             'ffmpeg': s.get('ffmpeg_path'), 'ffprobe': s.get('ffprobe_path'),
             'asr_python': s.get('asr_python') or sys.executable}

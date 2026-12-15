@@ -5,7 +5,7 @@
 **内容去重 → 原语言字幕 → 双 ASR 共识校验 → 中文翻译 → 故事总结档案**
 
 本地运行（FastAPI + 本机网页）。只有“翻译”和“故事总结”会把字幕文本发给所选的语言模型接口（DeepSeek API 或本地 OpenAI 兼容小模型）。
-当前版本：0.2.0（工作流可配置）。
+当前版本：0.3.0（工作流可配置）。
 
 ---
 
@@ -19,8 +19,37 @@
    - 在“本机文件夹路径”里填路径（例如 I:\某个音声作品），点“扫描并开始”：直接读原文件，不复制。
 4. 设置里已经填好你现有的 DeepSeek Key 和 ASR 环境（来自 pyvideotrans 的安装）。
    可以在右上角“设置”里修改。
+5. 也可以直接双击根目录的 AudioStoryStudio.exe（0.3.0 打包版，见下文“exe 版”）。
 
 注意：不要同时用 pyvideotrans GUI / autotool 跑同一批文件——Whisper + Qwen3-ASR 会占满 CUDA 显存。
+
+---
+
+## 0.3.0 新增：冲突听原声 + exe 打包
+
+### 在冲突卡片上试听原音频
+
+- 双 ASR 对比出现待确认段落时，冲突区顶部会出现一个“审阅播放器”（HTML audio）。
+  它播放的是该组代表文件的原始音频，不转码（GET /api/batches/{bid}/groups/{gid}/audio，支持 HTTP Range，可拖动进度条）。
+- 每张冲突卡片的标题行新增“▶ 试听此段”按钮。点击后播放器的 currentTime 会跳到该冲突的 start 秒并开始播放，
+  到 end 秒自动暂停；也可以直接拖播放器进度条自己听。
+- 播放器在冲突区滚动时是 sticky 的，往下看其他冲突时还能继续用。
+- 它能播放的前提是浏览器/系统支持该音频编码（wav 最稳）；不同格式的重复音频是同一内容，这里放的只是代表文件。
+
+### exe 版（AudioStoryStudio.exe）
+
+- 根目录的 AudioStoryStudio.exe 是 PyInstaller one-file 打包的 v0.3.0 主程序，约 26.9 MB；双击即可打开（会有一个控制台窗口显示地址，随后自动打开浏览器）。
+- 它读取 exe 所在目录的 data/settings.json 与 data/batches，所以请把 exe 留在 I:\翻译总结软件\ 根目录（和 data、models 同级），不要单独复制到别处后期待它知道当前设置。
+- 如果 8787 已有同软件在运行，双击 exe 会探测 /api/health 后直接打开已有页面；否则自动选 8787（被其他程序占用时顺延到 8788…）。参数：--port、--host、--no-browser。
+- exe 内包含：Python 运行时、FastAPI/uvicorn 等主程序依赖、app/ 代码与 static 页面、asr_worker.py。
+  不包含 6.2 GB 的 Qwen/Whisper 权重、ASR 用的 Python 环境（当前仍指向 D:\pyvideotrans\env310\python.exe）和 ffmpeg。
+  这些路径通过 data/settings.json 配置，换电脑时需要重新配置；这不是一个完全脱离本机环境的单文件便携包。
+- 修改后重新打包：改完 app/ 或 static/ 的源码后，双击 build_exe.cmd（等价于 .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean AudioStoryStudio.spec，再复制 dist\AudioStoryStudio.exe 到根目录）。
+  首次需要 pyinstaller：uv pip install --python .venv\Scripts\python.exe -r requirements-build.txt。
+  打包只是把当前源码做一个快照；源码、data、设置和已有结果都不受影响，所以后续修改不难：改源码 → 重跑 build_exe.cmd 即可。
+- 打包用的入口是 exe_entry.py；生成的可执行文件和 build/dist 过程文件已加入 .gitignore，建议通过 GitHub Releases 分发而不是直接 commit 二进制。
+
+---
 
 ---
 
@@ -179,8 +208,12 @@ I:\翻译总结软件\
 │  └─ static\           index.html / style.css / app.js
 ├─ asr_worker.py        独立 ASR worker（Whisper / Qwen3-ASR 在 asr_python 里跑）
 ├─ run.py               启动本机网页
+├─ exe_entry.py         exe 入口（PyInstaller）
+├─ AudioStoryStudio.spec / build_exe.cmd / requirements-build.txt
+├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
+├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               8 个 unittest
+├─ tests\               13 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -263,6 +296,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - GET /api/batches/{id}/groups/{gid} —— 组详情（consensus/story/conflicts/QA 等）
 - POST /api/batches/{id}/options {asr_count?, asr_compare?, translation_provider?, do_summary?, summary_provider?} —— 修改本批次流程选项并清空受影响的阶段
 - GET /api/batches/{id}/groups/{gid}/files/{name} —— 下载输出
+- GET /api/batches/{id}/groups/{gid}/audio —— 冲突审阅用的原音频，支持 HTTP Range（206）
 - POST /api/batches/{id}/process —— 继续 / 重试
 - POST /api/batches/{id}/groups/{gid}/resolve {unit_id, choice, text?} —— 人工裁决；choice: primary / secondary / custom / drop
 - GET /api/batches/{id}/log、DELETE /api/batches/{id}
@@ -286,6 +320,8 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - 人工裁决 1 条冲突 → 重新翻译、总结 → 批次 done（2/2 成功）；
 - 新流程回归：批次扫描后改成 1 次 ASR、关闭对比、关闭总结 → 只跑 Qwen3、无冲突、无 story；再打开总结只重跑总结；再改回 2 次 ASR + 对比 → 补跑 Whisper、生成 7 段冲突，并且每段候选都写入了 primary_text_zh / secondary_text_zh；
 - 上传文件夹接口和本机路径扫描接口都有实际请求验证。
+- 冲突音频端点用 Range: bytes=1000-1999 验证返回 206 Partial Content；界面截图确认播放器与试听按钮出现。
+- 打包后的 AudioStoryStudio.exe 已在 8791 端口启动验证：health 0.3.0、能读到原 data 批次、静态页 200、音频 Range 206；默认端口有本软件时会打开已有页面。
 - 验证时把 pyVideoTrans 的 DeepSeek Key 填进了本地 data/settings.json（不在源码里）。
 - 本机未安装/启动 Ollama 或 LM Studio，本地模型路径只用 mock HTTP 服务验证了请求与回退逻辑，没有实测真实本地翻译质量。
 

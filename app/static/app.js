@@ -13,7 +13,8 @@
     pollBusy: false,
     uploadBusy: false,
     toastTimer: null,
-    optionsDirty: false
+    optionsDirty: false,
+    audioStopAt: 0
   };
 
   function $(sel) { return document.querySelector(sel); }
@@ -356,7 +357,8 @@
     h += '<div class="conflict-meta"><span class="time">' + esc(fmtTimestamp(u.start)) + ' – ' + esc(fmtTimestamp(u.end)) + '</span>' +
       '<span class="' + cls + '">' + esc(kindLabel) + '</span>' +
       (sim ? '<span>文本相似度 ' + esc(sim) + '</span>' : '') +
-      (u.reviewed ? '<span class="tag green">已确认</span>' : '') + '</div>';
+      (u.reviewed ? '<span class="tag green">已确认</span>' : '') +
+      '<button type="button" class="listen-btn" data-listen-start="' + esc(u.start) + '" data-listen-end="' + esc(u.end) + '">▶ 试听此段</button>' + '</div>';
     h += '<div class="conflict-choices">';
     h += '<button type="button" class="choice' + (chosenPrimary ? ' chosen' : '') + (u.primary_text ? '' : ' empty-text') + '" data-resolve-choice="primary">' +
       '<span class="choice-label">主 ASR · ' + esc(ENGINE_LABEL[pe] || pe) + '</span><span class="choice-text">' +
@@ -403,10 +405,29 @@
       h += '<div class="hint" style="margin-top:8px">两套 ASR 在原文层全部一致，没有待确认段落。</div></div>';
       return h;
     }
+    var audioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';
+    h += '<div class="conflict-audio"><div class="mini-h">审阅播放器 · 点任意冲突的“▶ 试听此段”跳到对应时间</div>' +
+      '<audio id="conflictAudio" controls preload="metadata" src="' + esc(audioUrl) + '"></audio>' +
+      '<div id="conflictAudioStatus" class="hint">会在该段结尾自动暂停；也可以拖动播放器进度条自己听。</div></div>';
     h += '<div class="conflict-list">';
     for (var i = 0; i < us.length; i++) h += conflictItemHtml(us[i], c);
     h += '</div></div>';
     return h;
+  }
+
+  function playConflictRange(start, end) {
+    var a = byId('conflictAudio');
+    if (!a) { toast('没有找到审阅播放器，请刷新页面。'); return; }
+    state.audioStopAt = Number(end) || 0;
+    var st = byId('conflictAudioStatus');
+    if (st) st.textContent = '正在试听 ' + fmtTimestamp(start) + ' – ' + fmtTimestamp(end) + '（到段尾自动暂停）';
+    var go = function () {
+      try { a.currentTime = Number(start) || 0; } catch (e) {}
+      var p = a.play();
+      if (p && p.catch) p.catch(function (err) { toast('播放失败：' + err.message); });
+    };
+    if (a.readyState >= 1) go();
+    else { a.addEventListener('loadedmetadata', go, {once: true}); a.load(); }
   }
 
   function outputLinks(detail) {
@@ -486,6 +507,17 @@
       h += '</div>';
     }
     el.innerHTML = h;
+    var ca = byId('conflictAudio');
+    if (ca) {
+      ca.addEventListener('timeupdate', function () {
+        if (state.audioStopAt && ca.currentTime >= state.audioStopAt - 0.03) {
+          ca.pause();
+          state.audioStopAt = 0;
+          var st = byId('conflictAudioStatus');
+          if (st) st.textContent = '本段试听结束，可以继续选择候选或再次试听。';
+        }
+      });
+    }
   }
 
   async function fetchGroupDetail(gid) {
@@ -867,6 +899,8 @@
       if (c) selectGroup(c.dataset.gid);
     });
     byId('groupDetail').addEventListener('click', function (e) {
+      var lb = e.target.closest('[data-listen-start]');
+      if (lb) { playConflictRange(lb.dataset.listenStart, lb.dataset.listenEnd); return; }
       var b = e.target.closest('[data-resolve-choice]');
       if (!b) return;
       var item = b.closest('.conflict-item');
