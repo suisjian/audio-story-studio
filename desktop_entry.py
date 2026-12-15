@@ -212,7 +212,24 @@ def main() -> None:
                 test = window.evaluate_js('window.pywebview.api.http_request("GET", "/api/health", null).then(function(r){ window.__smokeHealth = r.status + ":" + (JSON.parse(r.text).version || ""); }); 1')
                 time.sleep(1.0)
                 health = window.evaluate_js('window.__smokeHealth || ""')
-                line = 'SMOKE ' + repr({'title': title, 'has_bridge': has_bridge, 'health': health})
+                word_state = ''
+                try:
+                    c = api._get_client()
+                    bs = c.get('/api/batches').json().get('batches', [])
+                    for bb in bs:
+                        gd = c.get('/api/batches/' + bb['id']).json()
+                        for gg in gd.get('groups', []):
+                            rr = c.get('/api/batches/' + bb['id'] + '/groups/' + gg['id'] + '/word/qwen3')
+                            if rr.status_code == 200 and rr.content[:2] == b'PK':
+                                word_state = 'ok:%d' % len(rr.content)
+                                break
+                        if word_state:
+                            break
+                    if not word_state:
+                        word_state = 'no qwen3 output found'
+                except Exception as e:
+                    word_state = 'ERR ' + repr(e)
+                line = 'SMOKE ' + repr({'title': title, 'has_bridge': has_bridge, 'health': health, 'word': word_state})
                 try:
                     print(line, flush=True)
                 except Exception:
