@@ -15,7 +15,9 @@
     toastTimer: null,
     optionsDirty: false,
     audioStopAt: 0,
-    clipCache: {}
+    clipCache: {},
+    docOutput: null,
+    docEngine: ''
   };
 
   function $(sel) { return document.querySelector(sel); }
@@ -490,11 +492,130 @@
     for (var k = 0; k < names.length; k++) {
       var o = map[names[k]];
       var important = ['original.srt', 'translated.srt', 'story.md'].indexOf(o.name) >= 0;
-      h += '<a class="out-link' + (important ? ' primary' : '') + '" href="' + esc(o.url) + '">' +
+      h += '<a class="out-link' + (important ? ' primary' : '') + '" href="' + esc(o.url) + '" data-output="' + esc(o.name) + '">' +
         esc(OUTPUT_LABEL[o.name] || o.name) + ' <small>' + fmtSize(o.size) + '</small></a>';
     }
     h += '</div>';
     return h;
+  }
+
+
+  function closeDocModal() {
+    byId('docModal').hidden = true;
+    state.docOutput = null;
+    state.docEngine = '';
+  }
+
+  function docProseHtml(text) {
+    text = String(text || '').trim();
+    if (!text) return '<p class="muted">（没有文本）</p>';
+    var parts = text.replace(/([。！？!?])\s*/g, '$1\n').split(/\n+/);
+    var out = '';
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i].trim();
+      while (p.length > 800) { out += '<p>' + esc(p.slice(0, 800)) + '</p>'; p = p.slice(800); }
+      if (p) out += '<p>' + esc(p) + '</p>';
+    }
+    return out || '<p class="muted">（没有文本）</p>';
+  }
+
+  function docStat(label, value) {
+    return '<span class="doc-stat"><small>' + esc(label) + '</small><b>' + esc(value == null ? '' : value) + '</b></span>';
+  }
+
+  function renderAsrDocument(name, data) {
+    var isQ = data && data.backend === 'qwen3';
+    var items = (isQ ? data.items : data.segments) || [];
+    var title = isQ ? 'Qwen3-ASR 1.7B · 识别结果' : 'Whisper large-v3 · 识别结果';
+    var h = '<div class="doc-stats">' +
+      docStat('语种', data.language || '—') + docStat('文本段', items.length) +
+      docStat('耗时', data.elapsed == null ? '—' : (data.elapsed + ' 秒')) +
+      docStat('时间戳', isQ ? (data.used_aligner ? 'ForcedAligner' : '无') : 'word_timestamps') + '</div>';
+    h += '<h3 class="doc-h">识别全文</h3><div class="doc-prose">' + docProseHtml(data.text) + '</div>';
+    if (items.length) {
+      h += '<details class="doc-details"><summary>带时间戳明细 · ' + items.length + ' 条</summary><div class="doc-lines">';
+      var lim = Math.min(items.length, 2500);
+      for (var i = 0; i < lim; i++) {
+        var it = items[i] || {};
+        h += '<div class="doc-line"><span class="doc-t">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) +
+          '</span><span>' + esc(it.text || '') + '</span></div>';
+      }
+      if (items.length > lim) h += '<div class="muted small">只显示前 ' + lim + ' 条；完整明细请导出 Word 查看。</div>';
+      h += '</div></details>';
+    }
+    return {title: title, body: h, engine: isQ ? 'qwen3' : 'whisper'};
+  }
+
+  function renderOtherDocument(name, data) {
+    var label = OUTPUT_LABEL[name] || name;
+    var body = '';
+    if (name.slice(-5) === '.json' && typeof data === 'object') {
+      body = '<pre class="doc-pre">' + esc(JSON.stringify(data, null, 2)) + '</pre>';
+    } else {
+      body = '<pre class="doc-pre">' + esc(String(data == null ? '' : data)) + '</pre>';
+    }
+    return {title: label, body: body, engine: ''};
+  }
+
+  async function openOutput(name) {
+    if (!state.detail) return;
+    var outs = state.detail.outputs || [];
+    var o = null;
+    for (var i = 0; i < outs.length; i++) if (outs[i].name === name) { o = outs[i]; break; }
+    if (!o) { toast('没有这个输出文件'); return; }
+    state.docOutput = o;
+    state.docEngine = '';
+    byId('docTitle').textContent = OUTPUT_LABEL[name] || name;
+    byId('docMeta').textContent = name + ' · ' + fmtSize(o.size) + ' · 软件内文档预览（不会跳转到浏览器）';
+    byId('docToolbar').innerHTML = '';
+    byId('docBody').innerHTML = '<div class="doc-loading">正在软件内加载文档…</div>';
+    byId('docModal').hidden = false;
+    try {
+      var data = await api(o.url);
+      var r = (name === 'asr_qwen3.json' || name === 'asr_whisper.json') ? renderAsrDocument(name, data) : renderOtherDocument(name, data);
+      state.docEngine = r.engine || '';
+      byId('docTitle').textContent = r.title;
+      byId('docBody').innerHTML = r.body;
+      var tb = '';
+      if (state.docEngine) tb += '<button type="button" class="btn accent small" id="btnDocWord">⬇ 导出 Word (.docx)</button> ';
+      tb += '<button type="button" class="btn ghost small" id="btnDocSave">另存原文件</button> ';
+      tb += '<span class="muted small">已在软件内打开；可用“另存原文件”保存 JSON / SRT / MD。</span>';
+      byId('docToolbar').innerHTML = tb;
+    } catch (e) {
+      byId('docBody').innerHTML = '<div class="errorbox">加载文档失败：' + esc(e.message) + '</div>';
+    }
+  }
+
+  async function exportDocWord() {
+    if (!state.docEngine || !state.currentId) return;
+    var btn = byId('btnDocWord'); if (btn) btn.disabled = true;
+    try {
+      if (window.__DESKTOP__ && window.pywebview && window.pywebview.api) {
+        var rr = await window.pywebview.api.save_asr_docx(state.currentId, state.selectedGid, state.docEngine);
+        if (rr && rr.ok) { if (!rr.cancelled) toast('Word 已保存：' + rr.path); }
+        else toast('导出 Word 失败：' + ((rr && rr.error) || '未知错误'));
+      } else {
+        window.location.href = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' +
+          encodeURIComponent(state.selectedGid) + '/word/' + encodeURIComponent(state.docEngine);
+        toast('Word 文档开始下载');
+      }
+    } catch (e) { toast('导出 Word 失败：' + e.message); }
+    finally { if (btn) btn.disabled = false; }
+  }
+
+  async function saveDocOutput() {
+    if (!state.docOutput || !state.currentId) return;
+    var o = state.docOutput;
+    try {
+      if (window.__DESKTOP__ && window.pywebview && window.pywebview.api) {
+        var rr = await window.pywebview.api.save_output(state.currentId, state.selectedGid, o.name);
+        if (rr && rr.ok) { if (!rr.cancelled) toast('已另存：' + rr.path); }
+        else toast('另存失败：' + ((rr && rr.error) || '未知错误'));
+      } else {
+        var a = document.createElement('a');
+        a.href = o.url; a.download = o.name; document.body.appendChild(a); a.click(); a.remove();
+      }
+    } catch (e) { toast('另存失败：' + e.message); }
   }
 
   function renderGroupDetail() {
@@ -906,7 +1027,14 @@
     byId('settingsModal').addEventListener('click', function (e) {
       if (e.target && (e.target.dataset.close || e.target.closest('[data-close]'))) closeSettings();
     });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSettings(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { closeSettings(); if (!byId('docModal').hidden) closeDocModal(); }
+    });
+    byId('docModal').addEventListener('click', function (e) {
+      if (e.target.closest('[data-doc-close]')) { closeDocModal(); return; }
+      if (e.target.closest('#btnDocWord')) { exportDocWord(); return; }
+      if (e.target.closest('#btnDocSave')) { saveDocOutput(); return; }
+    });
     byId('btnSaveSettings').addEventListener('click', saveSettings);
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
@@ -980,6 +1108,8 @@
       if (c) selectGroup(c.dataset.gid);
     });
     byId('groupDetail').addEventListener('click', function (e) {
+      var outLink = e.target.closest('a.out-link[data-output]');
+      if (outLink) { e.preventDefault(); openOutput(outLink.dataset.output); return; }
       var lb = e.target.closest('[data-listen-start]');
       if (lb) { var ci = lb.closest('.conflict-item'); playConflictRange(lb.dataset.listenStart, lb.dataset.listenEnd, ci ? ci.dataset.unit : ''); return; }
       var b = e.target.closest('[data-resolve-choice]');

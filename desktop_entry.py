@@ -78,6 +78,55 @@ class DesktopApi:
             print('pick_folder error:', repr(e), flush=True)
             return None
 
+    def _choose_save_path(self, default_name: str):
+        import webview
+        res = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename=default_name)
+        if not res:
+            return None
+        return str(res[0] if isinstance(res, (list, tuple)) else res)
+
+    def save_output(self, bid: str, gid: str, name: str) -> dict[str, Any]:
+        """Save a copy of an output file via the native Save dialog (desktop only)."""
+        try:
+            from app.store import store
+            if not name or Path(name).name != name:
+                return {'ok': False, 'error': '非法文件名'}
+            src = store.group_dir(bid, gid) / name
+            if not src.exists() or not src.is_file():
+                return {'ok': False, 'error': '文件不存在'}
+            dest = self._choose_save_path(name)
+            if not dest:
+                return {'ok': True, 'cancelled': True}
+            Path(dest).write_bytes(src.read_bytes())
+            return {'ok': True, 'path': dest}
+        except Exception as e:
+            return {'ok': False, 'error': str(e)}
+
+    def save_asr_docx(self, bid: str, gid: str, engine: str) -> dict[str, Any]:
+        """Build a Word transcript for an ASR result and save it via the Save dialog."""
+        try:
+            if engine not in ('qwen3', 'whisper'):
+                return {'ok': False, 'error': '不支持的识别引擎'}
+            from app.store import store
+            from app.word_export import build_asr_docx
+            b = store.get(bid)
+            g = next((x for x in (b or {}).get('groups', []) if x.get('id') == gid), None)
+            if g is None:
+                return {'ok': False, 'error': '音频组不存在'}
+            p = store.group_dir(bid, gid) / f'asr_{engine}.json'
+            if not p.exists():
+                return {'ok': False, 'error': '还没有这个引擎的识别结果'}
+            payload = json.loads(p.read_text(encoding='utf-8'))
+            payload['_docx_source'] = str(g.get('title') or (g.get('representative') or {}).get('rel') or gid)
+            data = build_asr_docx(payload, payload.get('_docx_source') or gid)
+            dest = self._choose_save_path(f'{gid}_{engine}_asr.docx')
+            if not dest:
+                return {'ok': True, 'cancelled': True}
+            Path(dest).write_bytes(data)
+            return {'ok': True, 'path': dest}
+        except Exception as e:
+            return {'ok': False, 'error': str(e)}
+
     def conflict_audio_clip(self, bid: str, gid: str, unit_id: str) -> dict[str, Any]:
         """Cut a small 16 kHz mono wav for one conflict and return it as a data URL."""
         try:

@@ -246,6 +246,22 @@
   </div>
 </div>
 
+<div id="docModal" class="modal" hidden>
+  <div class="modal-backdrop" data-doc-close="1"></div>
+  <div class="modal-card doc-card" role="dialog" aria-modal="true" aria-labelledby="docTitle">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow light">IN-APP DOCUMENT</div>
+        <h2 id="docTitle">处理结果</h2>
+        <div id="docMeta" class="muted small"></div>
+      </div>
+      <button class="icon-btn" data-doc-close="1" aria-label="关闭">×</button>
+    </div>
+    <div class="doc-toolbar" id="docToolbar"></div>
+    <div class="modal-body doc-body" id="docBody"></div>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 <script src="/static/app.js?v=0.3.0"></script>
 </body>

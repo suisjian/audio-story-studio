@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import config, pipeline
@@ -329,6 +329,31 @@ def group_file(bid: str, gid: str, name: str):
     if gd not in p.parents or not p.exists():
         raise HTTPException(404, '文件不存在')
     return FileResponse(str(p), filename=name)
+
+
+@app.get('/api/batches/{bid}/groups/{gid}/word/{engine}')
+def group_asr_word(bid: str, gid: str, engine: str):
+    """Download a Word .docx transcript for a Qwen3-ASR or Whisper result."""
+    if engine not in ('qwen3', 'whisper'):
+        raise HTTPException(404, '不支持的识别引擎')
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    p = store.group_dir(bid, gid) / f'asr_{engine}.json'
+    if not p.exists():
+        raise HTTPException(404, '还没有这个引擎的识别结果')
+    try:
+        payload = json.loads(p.read_text(encoding='utf-8'))
+        from .word_export import build_asr_docx
+        data = build_asr_docx(payload, str(g.get('title') or (g.get('representative') or {}).get('rel') or gid))
+    except Exception as e:
+        raise HTTPException(500, f'生成 Word 文档失败: {e}')
+    fname = f'{gid}_{engine}_asr.docx'
+    return Response(data, media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    headers={'Content-Disposition': f'attachment; filename="{fname}"'})
 
 
 @app.post('/api/batches/{bid}/options')

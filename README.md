@@ -57,6 +57,13 @@
 - 新增设置 qwen_device（默认 cuda，可在设置 → 高级里切到 cpu）和 qwen_batch_size（默认 4；原先固定 8，在 16GB 显存上长音频会接近 OOM；显存不够可降到 1–2）。
 - 如果没有可用 CUDA 或 qwen_device=cpu，会自动回退到原来的 CPU 加载方式，不会报错。
 
+### 软件内文档查看器 + Word 导出（修复桌面版点击输出卡死）
+
+- 原因：桌面版没有 HTTP 服务，之前点“下载”区的 ASR 结果链接会尝试打开 /api/... 地址，WebView2 跳转后无法返回，看起来卡死。
+- 现在点击任何输出条目都会在软件内弹出文档查看器，不跳转浏览器/不打开外部程序：Qwen3 原始结果显示识别全文 + 带时间戳明细；Whisper 结果同理；SRT/MD/JSON 输出直接显示文本。
+- 查看器里 Qwen3 / Whisper 结果有“导出 Word (.docx)”按钮（python-docx 生成：标题、元信息、识别全文段落、时间戳表格，可在桌面版弹另存为对话框；网页版走 /api/batches/{bid}/groups/{gid}/word/{engine} 下载），所有输出还有“另存原文件”。
+- 原来的 /api/.../files/{name} 下载接口保留；网页版也可以走软件内查看器。
+
 ---
 
 ### 独立窗口桌面版（AudioStoryStudioDesktop.exe）
@@ -238,7 +245,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               16 个 unittest
+├─ tests\               18 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -336,7 +343,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-16 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置。
+18 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出。
 
 已在本机做过端到端验证（data/test_input）：
 

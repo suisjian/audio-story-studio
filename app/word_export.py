@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+"""Generate a Word document from an ASR result (Qwen3-ASR or Whisper)."""
+
+import io
+import re
+from datetime import datetime
+from typing import Any
+
+
+def _split_paragraphs(text: str, limit: int = 800) -> list[str]:
+    text = str(text or '').strip()
+    if not text:
+        return ['（没有识别文本）']
+    parts = [p.strip() for p in re.split(r'(?<=[。！？!?])', text) if p.strip()]
+    out: list[str] = []
+    for p in parts:
+        while len(p) > limit:
+            out.append(p[:limit])
+            p = p[limit:]
+        if p:
+            out.append(p)
+    return out or [text]
+
+
+def _clock(sec: float) -> str:
+    sec = max(0.0, float(sec or 0.0))
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    if h:
+        return f'{h:02d}:{m:02d}:{s:02d}'
+    return f'{m:02d}:{s:02d}'
+
+
+def build_asr_docx(payload: dict[str, Any], source_name: str = '') -> bytes:
+    """Return a .docx binary for a Qwen3-ASR or Whisper result dict."""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    backend = str(payload.get('backend') or 'asr')
+    title = 'Qwen3-ASR 1.7B 识别结果' if backend == 'qwen3' else (
+        'Whisper large-v3 识别结果' if backend == 'whisper' else 'ASR 识别结果')
+    items = payload.get('items') if backend == 'qwen3' else payload.get('segments')
+    items = items or []
+
+    doc = Document()
+    doc.core_properties.title = title
+    h = doc.add_heading(title, level=0)
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    meta = doc.add_paragraph()
+    meta.add_run('来源：').bold = True
+    meta.add_run(source_name or '（未记录）')
+    meta_bits = []
+    if backend == 'qwen3':
+        meta_bits.append('识别引擎：Qwen3-ASR 1.7B')
+        meta_bits.append('时间戳：ForcedAligner' if payload.get('used_aligner') else '时间戳：无')
+    elif backend == 'whisper':
+        meta_bits.append('识别引擎：Whisper large-v3')
+        meta_bits.append('时间戳：word_timestamps')
+    if payload.get('language'):
+        meta_bits.append('语言：' + str(payload.get('language')))
+    meta_bits.append('段数：' + str(len(items)))
+    if payload.get('elapsed') is not None:
+        meta_bits.append('耗时：' + str(payload.get('elapsed')) + ' 秒')
+    meta_bits.append('导出：' + datetime.now().strftime('%Y-%m-%d %H:%M'))
+    for b in meta_bits:
+        doc.add_paragraph(b)
+
+    doc.add_heading('识别全文', level=1)
+    for para in _split_paragraphs(str(payload.get('text') or '')):
+        doc.add_paragraph(para)
+
+    if items:
+        doc.add_heading('带时间戳明细', level=1)
+        table = doc.add_table(rows=1, cols=3)
+        table.style = 'Table Grid'
+        hdr = table.rows[0].cells
+        hdr[0].text = '#'
+        hdr[1].text = '时间'
+        hdr[2].text = '文本'
+        for i, it in enumerate(items, 1):
+            cells = table.add_row().cells
+            cells[0].text = str(i)
+            cells[1].text = _clock(it.get('start', 0)) + ' – ' + _clock(it.get('end', 0))
+            cells[2].text = str(it.get('text') or '')
+
+    bio = io.BytesIO()
+    doc.save(bio)
+    return bio.getvalue()
