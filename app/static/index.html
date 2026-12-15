@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>音频故事档案 · Audio Story Studio</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <span></span><span></span><span></span><span></span><span></span>
+    </div>
+    <div>
+      <div class="brand-title">音频故事档案</div>
+      <div class="brand-sub">AUDIO STORY STUDIO</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="ghost-link" href="#batchesPanel">批次</a>
+    <button class="btn ghost" id="btnRefresh">刷新</button>
+    <button class="btn dark" id="btnSettings">设置</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <div class="eyebrow">ASR → 原文字幕 → 译文 → 故事总结</div>
+      <h1>把整袋音频丢进来，<br>剩下的让它读完。</h1>
+      <p class="hero-lead">
+        自动对比内容去重，只对一个代表文件做识别。两套 ASR 分别读取，
+        在原语言层互为校验；一致的部分直接采用，分歧留给你确认。
+      </p>
+      <div class="pipeline">
+        <span>01 去重</span><i></i><span>02 双 ASR</span><i></i><span>03 共识原文</span><i></i><span>04 翻译</span><i></i><span>05 故事</span>
+      </div>
+      <div class="hero-note">本地运行 · 只有翻译与总结会发到 DeepSeek</div>
+    </div>
+
+    <div id="dropzone" class="dropzone" tabindex="0" aria-label="拖入音频文件夹">
+      <div class="drop-art" aria-hidden="true">
+        <svg viewBox="0 0 120 90" width="120" height="90">
+          <path d="M14 55h92M24 39h72M34 23h52" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".25"/>
+          <path d="M28 53v12M42 45v26M56 34v40M70 42v30M84 48v20" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h2>拖入整个音频文件夹</h2>
+      <p>浏览器会选中文件夹里的音频并上传到本机 data 目录。</p>
+      <button class="btn light" id="btnChooseDir" type="button">选择文件夹</button>
+      <input id="dirInput" type="file" webkitdirectory multiple hidden>
+      <p class="drop-small">文件很大？用下方的「本机路径」直接扫描，不复制原文件。</p>
+    </div>
+  </section>
+
+  <section class="path-panel" aria-label="扫描本机路径">
+    <div class="path-label"><span class="dot"></span> 本机文件夹路径</div>
+    <div class="path-row">
+      <input id="pathInput" type="text" placeholder="例如 I:\音频\作品合集   （直接读取，不上传到浏览器）" autocomplete="off">
+      <button class="btn ghost" id="btnPickFolder">浏览…</button>
+      <button class="btn accent" id="btnScanPath">扫描并开始</button>
+    </div>
+  </section>
+
+  <section id="batchesPanel" class="section-block">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow light">ARCHIVE</div>
+        <h2>批次</h2>
+      </div>
+      <span id="batchCount" class="count-label"></span>
+    </div>
+    <div id="batchList" class="batch-list"><div class="empty">还没有批次。把文件夹拖进上面的区域，或者填一个本机路径。</div></div>
+  </section>
+
+  <section id="batchView" class="section-block" hidden>
+    <div class="batch-head">
+      <div>
+        <div class="eyebrow light">CURRENT BATCH</div>
+        <h2 id="batchTitle"></h2>
+        <p id="batchMeta" class="muted"></p>
+      </div>
+      <div class="batch-actions">
+        <button class="btn accent" id="btnProcess">继续处理</button>
+        <button class="btn ghost danger" id="btnDeleteBatch">删除批次</button>
+      </div>
+    </div>
+
+    <div class="progress-card">
+      <div class="progress-top">
+        <strong id="phaseText">准备中</strong>
+        <span id="phaseCount"></span>
+      </div>
+      <div class="bar"><div id="progressFill" class="bar-fill"></div></div>
+      <div id="phaseMessage" class="phase-message"></div>
+    </div>
+
+    <div id="noticeBox" class="notice" hidden></div>
+    <div id="errorBox" class="errorbox" hidden></div>
+    <div id="batchStats" class="stat-row"></div>
+
+    <div class="batch-layout">
+      <aside class="group-side">
+        <div class="side-title">唯一音频（按内容去重后）<span id="groupCount"></span></div>
+        <div id="groupList" class="group-list"></div>
+      </aside>
+      <section id="groupDetail" class="group-detail">
+        <div class="empty">选择左侧的音频查看字幕、冲突与故事总结。</div>
+      </section>
+    </div>
+
+    <details class="logbox">
+      <summary>运行日志</summary>
+      <pre id="batchLog"></pre>
+    </details>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>Audio Story Studio</span>
+  <span>本地音频 → 原文字幕 → 译文 → 故事档案</span>
+</footer>
+
+<div id="settingsModal" class="modal" hidden>
+  <div class="modal-backdrop" data-close="1"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow light">CONFIG</div><h2 id="settingsTitle">设置</h2></div>
+      <button class="icon-btn" data-close="1" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-section">
+        <h3>DeepSeek（翻译 + 故事总结）</h3>
+        <label class="field"><span>API Key <small id="keyHint"></small></span><input id="setApiKey" type="password" placeholder="留空则保持现有 Key" autocomplete="off"></label>
+        <div class="two-col">
+          <label class="field"><span>Model</span><input id="setModel" type="text" placeholder="deepseek-v4-flash"></label>
+          <label class="field"><span>Base URL</span><input id="setBaseUrl" type="text" placeholder="https://api.deepseek.com"></label>
+        </div>
+        <div class="form-line"><button class="btn ghost small" id="btnClearKey" type="button">清除 API Key</button><span class="muted small">Key 只存放在本机 data/settings.json，不会被前端读回。</span></div>
+      </div>
+      <div class="form-section">
+        <h3>语言与 ASR 引擎</h3>
+        <div class="two-col">
+          <label class="field"><span>源语言</span>
+            <select id="setLang"><option value="ja">日语</option><option value="auto">自动检测</option><option value="zh">中文</option><option value="en">英语</option><option value="ko">韩语</option></select>
+          </label>
+          <label class="field"><span>主 ASR（字幕时间轴锚点）</span>
+            <select id="setPrimary"><option value="qwen3">Qwen3-ASR 1.7B</option><option value="whisper">Whisper large-v3</option></select>
+          </label>
+        </div>
+        <div class="check-row">
+          <label><input type="checkbox" id="chkQwen"> Qwen3-ASR 1.7B（+ ForcedAligner）</label>
+          <label><input type="checkbox" id="chkWhisper"> Whisper large-v3</label>
+        </div>
+        <p class="muted small">两个都开：主 ASR 提供时间轴，副 ASR 逐段校验。只开一个就是单人模式（不做校验）。</p>
+      </div>
+      <details class="advanced">
+        <summary>高级：模型与 Python 运行环境</summary>
+        <label class="field"><span>ASR Python 解释器 <small>— 需要装有 torch / whisper / qwen_asr</small></span><input id="setAsrPython" type="text"></label>
+        <label class="field"><span>ASR bootstrap 路径（每行一个，加到 sys.path）</span><textarea id="setBootstrap" rows="3"></textarea></label>
+        <label class="field"><span>Whisper 模型文件（.pt）</span><input id="setWhisperPath" type="text"></label>
+        <div class="two-col">
+          <label class="field"><span>Qwen3-ASR 模型目录</span><input id="setQwenDir" type="text"></label>
+          <label class="field"><span>ForcedAligner 模型目录</span><input id="setAlignerDir" type="text"></label>
+        </div>
+        <div class="two-col">
+          <label class="field"><span>ffmpeg.exe</span><input id="setFfmpeg" type="text"></label>
+          <label class="field"><span>ffprobe.exe</span><input id="setFfprobe" type="text"></label>
+        </div>
+      </details>
+    </div>
+    <div class="modal-foot">
+      <span id="settingsStatus" class="muted small"></span>
+      <div><button class="btn ghost" data-close="1">取消</button> <button class="btn accent" id="btnSaveSettings">保存设置</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

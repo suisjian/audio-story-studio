@@ -1,0 +1,514 @@
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from . import config
+from . import consensus as consensus_mod
+from . import dedupe
+from .audio_analysis import analyze_channels, prepare_wav
+from .asr_runner import run_engine
+from .llm import LLMError
+from .store import atomic_write_json, now_iso, store
+from .subtitles import make_srt, parse_srt
+from .summarize import save_story, summarize_cues
+from .translate import save_translation_outputs, translate_cues
+
+_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix='pipeline')
+_guard = threading.Lock()
+_running: set[str] = set()
+
+
+def _claim(bid: str) -> bool:
+    with _guard:
+        if bid in _running:
+            return False
+        _running.add(bid)
+        return True
+
+
+def _release(bid: str) -> None:
+    with _guard:
+        _running.discard(bid)
+
+
+def is_running(bid: str) -> bool:
+    with _guard:
+        return bid in _running
+
+
+def _exec(task, *args) -> None:
+    try:
+        task(*args)
+    except Exception:
+        traceback.print_exc()
+
+
+def submit_scan(bid: str, auto_process: bool = True) -> bool:
+    if not _claim(bid):
+        return False
+    _EXECUTOR.submit(_scan_and_maybe_process, bid, auto_process)
+    return True
+
+
+def submit_process(bid: str) -> bool:
+    if not _claim(bid):
+        return False
+    _EXECUTOR.submit(_run_processing, bid)
+    return True
+
+
+def _scan_and_maybe_process(bid: str, auto_process: bool) -> None:
+    try:
+        ok = _scan_batch(bid)
+        if ok and auto_process:
+            _process_batch(bid)
+    except Exception:
+        b = store.get(bid)
+        if b is not None:
+            b['status'] = 'failed'
+            b['error'] = traceback.format_exc()[-2000:]
+            store.save(b)
+    finally:
+        _release(bid)
+
+
+def _run_processing(bid: str) -> None:
+    try:
+        _process_batch(bid)
+    except Exception:
+        b = store.get(bid)
+        if b is not None:
+            b['status'] = 'failed'
+            b['error'] = traceback.format_exc()[-2000:]
+            store.save(b)
+    finally:
+        _release(bid)
+
+
+def _set_progress(batch: dict[str, Any], phase: str, done: int = 0, total: int = 0, message: str = '') -> None:
+    batch['progress'] = {'phase': phase, 'done': int(done), 'total': int(total), 'message': message}
+    store.save(batch)
+
+
+def _scan_batch(bid: str) -> bool:
+    batch = store.get(bid)
+    if batch is None:
+        return False
+    settings = config.load_settings()
+    ffprobe = settings.get('ffprobe_path') or ''
+    ffmpeg = settings.get('ffmpeg_path') or ''
+    batch['status'] = 'scanning'
+    batch['error'] = None
+    _set_progress(batch, 'scan', 0, 0, '正在扫描文件夹…')
+    src = Path(batch['source'])
+    store.log(bid, f'扫描开始: {src}')
+    if not src.exists() or not src.is_dir():
+        batch['status'] = 'failed'
+        batch['error'] = f'文件夹不存在: {src}'
+        store.save(batch)
+        return False
+    try:
+        # Uploaded batches live inside DATA_DIR, so don't skip the data tree for
+        # them; only path-scanned batches should ignore our own runtime folder.
+        extra_skip = [] if batch.get('kind') == 'upload' else [config.DATA_DIR]
+        files = dedupe.scan_audio_files(src, extra_skip=extra_skip)
+    except Exception as e:
+        batch['status'] = 'failed'
+        batch['error'] = f'扫描失败: {e}'
+        store.save(batch)
+        return False
+    batch['stats']['files'] = len(files)
+    if not files:
+        batch['status'] = 'failed'
+        batch['error'] = '文件夹里没有找到支持的音频文件。'
+        store.save(batch)
+        return False
+    _set_progress(batch, 'probe', 0, len(files), f'找到 {len(files)} 个音频，读取元数据与哈希…')
+    items: list[dict[str, Any]] = []
+    for i, f in enumerate(files, 1):
+        p = f['path']
+        info = dedupe.probe_audio(ffprobe, p)
+        if not info:
+            store.log(bid, f'跳过无法读取的文件: {f["rel"]}')
+            continue
+        try:
+            h = dedupe.sha256_file(p)
+        except Exception:
+            h = None
+        it = dict(f)
+        it.update(info)
+        it['sha256'] = h
+        items.append(it)
+        _set_progress(batch, 'probe', i, len(files), f'读取元数据 {i}/{len(files)}')
+        store.log(bid, f'读取: {f["rel"]} ({info["duration"]:.1f}s, {info["channels"]}ch, {info["codec"]})')
+    if not items:
+        batch['status'] = 'failed'
+        batch['error'] = '所有音频都无法读取（检查 ffprobe 路径和文件格式）。'
+        store.save(batch)
+        return False
+    _set_progress(batch, 'dedupe', 0, len(items), '音频内容去重：时长窗口 + 包络/波形互相关…')
+    try:
+        groups = dedupe.build_groups(items, ffmpeg, progress=lambda m: store.log(bid, m))
+    except Exception as e:
+        batch['status'] = 'failed'
+        batch['error'] = f'去重失败: {e}'
+        store.save(batch)
+        return False
+    out_groups: list[dict[str, Any]] = []
+    for i, grp in enumerate(groups, 1):
+        rep = grp['representative']
+        g = {
+            'id': f'g{i:03d}',
+            'status': 'pending',
+            'representative': {
+                'rel': rep['rel'], 'path': rep['path'], 'size': rep['size'],
+                'duration': rep['duration'], 'channels': rep['channels'],
+                'sample_rate': rep['sample_rate'], 'codec': rep['codec'],
+                'bit_rate': rep.get('bit_rate', 0), 'sha256': rep.get('sha256'),
+            },
+            'members': [
+                {'rel': m['rel'], 'size': m['size'], 'duration': m['duration'],
+                 'codec': m.get('codec'), 'channels': m.get('channels')}
+                for m in grp['members']
+            ],
+            'duplicate_links': [
+                {'rel': grp['members'][l['member']]['rel'], 'similarity': l.get('similarity'),
+                 'kind': l.get('kind')}
+                for l in grp.get('links', [])
+            ],
+            'stages': {},
+            'stats': {},
+            'errors': [],
+            'error': None,
+            'channel': None,
+            'title': None,
+        }
+        out_groups.append(g)
+    batch['groups'] = out_groups
+    batch['stats'].update({'files': len(items), 'unique': len(out_groups),
+                           'duplicates_removed': len(items) - len(out_groups),
+                           'done': 0, 'failed': 0, 'conflicts': 0})
+    batch['status'] = 'ready'
+    batch['scanned_at'] = now_iso()
+    _set_progress(batch, 'ready', len(out_groups), len(out_groups),
+                  f'去重完成：{len(items)} 个文件 → {len(out_groups)} 段唯一音频')
+    store.log(bid, f'扫描完成：{len(files)} 个文件，可读 {len(items)}，唯一内容 {len(out_groups)}')
+    store.save(batch)
+    return True
+
+
+def _all_groups(batch: dict[str, Any]) -> list[dict[str, Any]]:
+    return batch.get('groups') or []
+
+
+def _mark_group_failed(g: dict[str, Any], message: str) -> None:
+    g['status'] = 'failed'
+    g['error'] = message[:2000]
+    g.setdefault('errors', []).append(message[:2000])
+
+
+def _check_pair_ready(g: dict[str, Any]) -> bool:
+    st = g.get('stages', {})
+    return any(k.startswith('asr:') and v == 'done' for k, v in st.items())
+
+
+def _process_batch(bid: str) -> None:
+    batch = store.get(bid)
+    if batch is None:
+        return
+    settings = config.load_settings()
+    ffmpeg = settings.get('ffmpeg_path') or ''
+    batch['status'] = 'processing'
+    batch['error'] = None
+    batch['notice'] = None
+    store.save(batch)
+    store.log(bid, '=== 开始处理 ===')
+    groups = _all_groups(batch)
+    if not groups:
+        batch['status'] = 'failed'
+        batch['error'] = '这个批次没有可处理的音频组。'
+        store.save(batch)
+        return
+
+    engines = [e for e in (settings.get('asr_engines') or []) if e in ('whisper', 'qwen3')]
+    if not engines:
+        batch['status'] = 'failed'
+        batch['error'] = '没有启用任何 ASR 引擎。'
+        store.save(batch)
+        return
+    primary = settings.get('primary_engine') if settings.get('primary_engine') in engines else engines[0]
+    secondary = next((e for e in engines if e != primary), None)
+
+    # A retry after a failed attempt should retry failed groups; completed
+    # stages are still skipped below via group['stages'].
+    for g in groups:
+        if g.get('status') == 'failed':
+            g['status'] = 'pending'
+            g['error'] = None
+            store.save(batch)
+
+    # -------- Stage 1: prepare audio / stereo analysis --------
+    todo = [g for g in groups if g.get('status') != 'done' and 'prep' not in g.get('stages', {})]
+    for i, g in enumerate(todo, 1):
+        _set_progress(batch, 'prep', i - 1, len(todo), f'准备音频 {i}/{len(todo)}')
+        try:
+            gd = store.group_dir(bid, g['id'])
+            gd.mkdir(parents=True, exist_ok=True)
+            rep = g['representative']
+            analysis = analyze_channels(ffmpeg, rep['path'], float(rep['duration']), int(rep.get('channels') or 0))
+            g['channel'] = analysis
+            prep = prepare_wav(ffmpeg, rep['path'], str(gd / 'prepared.wav'), float(rep['duration']),
+                               int(rep.get('channels') or 0), analysis)
+            atomic_write_json(gd / 'prep.json', {'analysis': analysis, 'prep': prep, 'rep': rep})
+            g.setdefault('stages', {})['prep'] = 'done'
+            store.log(bid, f'{g["id"]} {rep["rel"]}: 声道 {analysis.get("kind")} - {analysis.get("advice")}')
+            store.save(batch)
+        except Exception as e:
+            _mark_group_failed(g, f'准备音频失败: {e}')
+            store.save(batch)
+
+    # -------- Stage 2: ASR engines, one worker per engine --------
+    for engine in engines:
+        jobs: list[dict[str, Any]] = []
+        for g in groups:
+            st = g.get('stages', {})
+            if st.get('prep') != 'done' or st.get(f'asr:{engine}') == 'done':
+                continue
+            gd = store.group_dir(bid, g['id'])
+            out = gd / f'asr_{engine}.json'
+            if out.exists() and out.stat().st_size > 10:
+                st[f'asr:{engine}'] = 'done'
+                continue
+            audio = gd / 'prepared.wav'
+            if not audio.exists():
+                continue
+            jobs.append({'id': g['id'], 'audio': str(audio), 'out': str(out)})
+        if not jobs:
+            continue
+        _set_progress(batch, f'asr:{engine}', 0, len(jobs), f'载入 {engine} 模型并识别 {len(jobs)} 段唯一音频…')
+        store.log(bid, f'ASR {engine}: {len(jobs)} 个任务')
+        by_id = {g['id']: g for g in groups}
+        progress_holder = {'done': 0, 'total': len(jobs)}
+        fatal_message: dict[str, Any] = {}
+
+        def on_event(ev: dict[str, Any], engine=engine, jobs=jobs) -> None:
+            typ = ev.get('event')
+            if typ == 'loaded':
+                store.log(bid, f'{engine} 模型已载入: {ev.get("model")}')
+                _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'],
+                              f'{engine} 模型已载入，开始识别…')
+            elif typ == 'job_done':
+                g = by_id.get(str(ev.get('id')))
+                if g is not None:
+                    g.setdefault('stages', {})[f'asr:{engine}'] = 'done'
+                    try:
+                        r = json.loads((store.group_dir(bid, g['id']) / f'asr_{engine}.json').read_text(encoding='utf-8'))
+                        g.setdefault('asr_meta', {})[engine] = {
+                            'model': r.get('model'), 'language': r.get('language'),
+                            'elapsed': r.get('elapsed'), 'used_aligner': r.get('used_aligner'),
+                            'units': len(r.get('segments') or r.get('items') or []),
+                        }
+                    except Exception:
+                        pass
+                    progress_holder['done'] += 1
+                    _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'],
+                                  f'{engine} 已完成 {progress_holder["done"]}/{progress_holder["total"]}')
+                    store.log(bid, f'{g["id"]} ASR {engine} 完成')
+                    store.save(batch)
+            elif typ == 'job_error':
+                g = by_id.get(str(ev.get('id')))
+                if g is not None:
+                    _mark_group_failed(g, f'{engine} 识别失败: {ev.get("error")}')
+                    store.save(batch)
+                store.log(bid, f'ASR {engine} {ev.get("id")} 失败: {ev.get("error")}')
+            elif typ == 'fatal':
+                fatal_message['error'] = str(ev.get('error') or 'ASR worker 启动失败')
+                store.log(bid, f'ASR {engine} 致命错误: {fatal_message["error"]}')
+            elif typ == 'complete':
+                store.log(bid, f'ASR {engine} 完成')
+            else:
+                store.log(bid, f'ASR {engine} event: {str(ev)[:500]}')
+
+        rc = run_engine(bid, engine, jobs, settings, store.batch_dir(bid) / 'manifests',
+                        on_event=on_event, log=lambda m: store.log(bid, m))
+        for j in jobs:
+            g = by_id.get(j['id'])
+            if g is None:
+                continue
+            out = Path(j['out'])
+            if out.exists() and out.stat().st_size > 10:
+                if g.setdefault('stages', {}).get(f'asr:{engine}') != 'done':
+                    g['stages'][f'asr:{engine}'] = 'done'
+            else:
+                if g.get('status') != 'failed':
+                    detail = fatal_message.get('error') or f'ASR worker 退出码 {rc}，未生成结果'
+                    _mark_group_failed(g, f'{engine} 识别失败: {detail}')
+        if rc != 0 and not fatal_message.get('error'):
+            msg = f'{engine} worker 退出码 {rc}'
+            batch['error'] = msg
+            store.log(bid, msg)
+        store.save(batch)
+        _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'], f'{engine} 识别完成')
+
+    # -------- Stage 3: consensus --------
+    for g in groups:
+        if g.get('status') == 'failed':
+            continue
+        gd = store.group_dir(bid, g['id'])
+        cpath = gd / 'consensus.json'
+        if 'consensus' in g.get('stages', {}) and cpath.exists():
+            continue
+        if not secondary:
+            # single-engine fallback: wrap the primary units as unverified
+            try:
+                payload = json.loads((gd / f'asr_{primary}.json').read_text(encoding='utf-8'))
+                units = consensus_mod.units_for_engine(payload, primary, float(g['representative']['duration']))
+                cu = []
+                for i, u in enumerate(units, 1):
+                    cu.append({'id': f'u{i:04d}', 'start': round(u['start'], 3), 'end': round(u['end'], 3),
+                               'kind': 'unverified', 'similarity': None,
+                               'primary_text': u['text'], 'secondary_text': '',
+                               'final_text': u['text'], 'final_source': 'primary',
+                               'reviewed': False, 'needs_review': False})
+                c = {'version': 1, 'primary_engine': primary, 'secondary_engine': None,
+                     'thresholds': {}, 'duration': float(g['representative']['duration']),
+                     'units': cu, 'stats': {'total': len(cu), 'agree': 0, 'minor': 0, 'conflict': 0,
+                                             'secondary_only': 0, 'unresolved': 0, 'agreement_rate': None},
+                     'generated_at': now_iso()}
+                cpath.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding='utf-8')
+                consensus_mod.write_consensus_files(gd, c)
+                g.setdefault('stages', {})['consensus'] = 'done'
+                g.setdefault('stats', {})['consensus'] = c['stats']
+                store.log(bid, f'{g["id"]}: 仅单 ASR（{primary}），未做互相校验')
+                store.save(batch)
+            except Exception as e:
+                _mark_group_failed(g, f'共识生成失败: {e}')
+                store.save(batch)
+            continue
+        try:
+            ppath = gd / f'asr_{primary}.json'
+            spath = gd / f'asr_{secondary}.json'
+            if not ppath.exists() or not spath.exists():
+                raise RuntimeError('缺少其中一个 ASR 的结果文件')
+            pp = json.loads(ppath.read_text(encoding='utf-8'))
+            sp = json.loads(spath.read_text(encoding='utf-8'))
+            c = consensus_mod.build_consensus(
+                pp, sp, primary, secondary, float(g['representative']['duration']),
+                accept=float(settings.get('consensus_accept') or 0.92),
+                minor=float(settings.get('consensus_minor') or 0.72),
+            )
+            consensus_mod.write_consensus_files(gd, c)
+            g.setdefault('stages', {})['consensus'] = 'done'
+            g.setdefault('stats', {})['consensus'] = c['stats']
+            g['conflict_count'] = int(c['stats'].get('unresolved') or 0)
+            g['agreement_rate'] = c['stats'].get('agreement_rate')
+            store.log(bid, f'{g["id"]}: 共识 {c["stats"]}')
+            store.save(batch)
+        except Exception as e:
+            _mark_group_failed(g, f'共识生成失败: {e}')
+            store.save(batch)
+
+    # recompute conflict counts for all
+    for g in groups:
+        try:
+            cpath = store.group_dir(bid, g['id']) / 'consensus.json'
+            if cpath.exists():
+                c = json.loads(cpath.read_text(encoding='utf-8'))
+                g['conflict_count'] = int(c.get('stats', {}).get('unresolved') or 0)
+                g['agreement_rate'] = c.get('stats', {}).get('agreement_rate')
+        except Exception:
+            pass
+    store.save(batch)
+
+    # -------- Stage 4: translation --------
+    if not str(settings.get('deepseek_api_key') or '').strip():
+        batch['status'] = 'partial'
+        batch['notice'] = '已完成识别与原文字幕；还没有配置 DeepSeek API Key，翻译和总结暂未运行。'
+        _set_progress(batch, 'needs_key', 0, 0, batch['notice'])
+        store.log(bid, '没有 DeepSeek API Key，停在翻译前。')
+        store.save(batch)
+        _finalize_batch_counts(batch)
+        return
+
+    for gi, g in enumerate(groups, 1):
+        if g.get('status') == 'failed':
+            continue
+        if 'consensus' not in g.get('stages', {}) or g.get('stages', {}).get('translate') == 'done':
+            continue
+        gd = store.group_dir(bid, g['id'])
+        orig_srt = gd / 'original.srt'
+        if not orig_srt.exists():
+            _mark_group_failed(g, '缺少 original.srt')
+            store.save(batch)
+            continue
+        try:
+            _set_progress(batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+            cues = parse_srt(orig_srt.read_text(encoding='utf-8'))
+            translated = translate_cues(cues, settings, progress=lambda a, b, gi=gi: _set_progress(
+                batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
+            qa = save_translation_outputs(gd, cues, translated)
+            g.setdefault('stages', {})['translate'] = 'done'
+            g.setdefault('stats', {})['translation'] = {'total': qa.get('total'), 'flagged': qa.get('flagged')}
+            store.save(batch)
+            store.log(bid, f'{g["id"]}: 翻译完成，QA flagged {qa.get("flagged")}/{qa.get("total")}')
+        except Exception as e:
+            _mark_group_failed(g, f'翻译失败: {e}')
+            store.save(batch)
+
+    # -------- Stage 5: summary --------
+    for gi, g in enumerate(groups, 1):
+        if g.get('status') == 'failed':
+            continue
+        if g.get('stages', {}).get('translate') != 'done' or g.get('stages', {}).get('summary') == 'done':
+            continue
+        gd = store.group_dir(bid, g['id'])
+        try:
+            _set_progress(batch, 'summary', gi - 1, len(groups), f'故事总结 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+            trans_srt = gd / 'translated.srt'
+            src_srt = trans_srt if trans_srt.exists() else gd / 'original.srt'
+            cues = parse_srt(src_srt.read_text(encoding='utf-8'))
+            label = 'translated' if src_srt == trans_srt else 'original'
+            result = summarize_cues(cues, settings, echo=lambda m: store.log(bid, f'{g["id"]} {m}'), source_label=label)
+            save_story(gd, result, fallback_title=g['representative']['rel'])
+            g.setdefault('stages', {})['summary'] = 'done'
+            g['title'] = result['story'].get('title')
+            store.save(batch)
+            store.log(bid, f'{g["id"]}: 总结完成')
+        except Exception as e:
+            _mark_group_failed(g, f'故事总结失败: {e}')
+            store.save(batch)
+
+    # -------- final status --------
+    for g in groups:
+        if g.get('status') == 'failed':
+            continue
+        needed = ['prep', 'consensus', 'translate', 'summary'] + [f'asr:{e}' for e in engines]
+        if all(g.get('stages', {}).get(k) == 'done' for k in needed):
+            g['status'] = 'done'
+        elif g.get('status') != 'failed':
+            g['status'] = 'pending'
+    _finalize_batch_counts(batch)
+    _set_progress(batch, 'done' if batch['stats']['failed'] == 0 else 'partial',
+                  batch['stats']['done'], len(groups),
+                  f'完成 {batch["stats"]["done"]}/{len(groups)} 段唯一音频')
+    store.save(batch)
+
+
+def _finalize_batch_counts(batch: dict[str, Any]) -> None:
+    groups = _all_groups(batch)
+    done = sum(1 for g in groups if g.get('status') == 'done')
+    failed = sum(1 for g in groups if g.get('status') == 'failed')
+    batch['stats']['done'] = done
+    batch['stats']['failed'] = failed
+    batch['stats']['conflicts'] = sum(int(g.get('conflict_count') or 0) for g in groups)
+    if failed == 0 and done == len(groups):
+        batch['status'] = 'done'
+    elif failed:
+        batch['status'] = 'partial'

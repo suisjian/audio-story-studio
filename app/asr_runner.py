@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKER = ROOT / 'asr_worker.py'
+
+
+def worker_config(engine: str, settings: dict[str, Any]) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        'language': settings.get('source_language') or 'auto',
+        'initial_prompt': settings.get('asr_initial_prompt') or '',
+    }
+    if engine == 'whisper':
+        cfg.update({
+            'whisper_model_path': settings.get('whisper_model_path') or '',
+            'whisper_device': settings.get('whisper_device') or 'cuda',
+        })
+    if engine == 'qwen3':
+        cfg.update({
+            'qwen_asr_dir': settings.get('qwen_asr_dir') or '',
+            'qwen_aligner_dir': settings.get('qwen_aligner_dir') or '',
+            'qwen_batch_size': 8,
+            'qwen_max_new_tokens': 512,
+        })
+    return cfg
+
+
+def run_engine(batch_id: str, engine: str, jobs: list[dict[str, Any]], settings: dict[str, Any],
+               manifest_dir: str | Path, on_event: Callable[[dict[str, Any]], None] | None = None,
+               log: Callable[[str], None] | None = None) -> int:
+    """Spawn one ASR worker for the given engine and feed it a manifest of jobs.
+
+    jobs: [{'id': group_id, 'audio': prepared_wav_path, 'out': result_json_path}]
+    Returns the process exit code.
+    """
+    mdir = Path(manifest_dir)
+    mdir.mkdir(parents=True, exist_ok=True)
+    manifest = {'backend': engine, 'config': worker_config(engine, settings), 'jobs': jobs}
+    mpath = mdir / f'_asr_{engine}_manifest.json'
+    mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
+
+    py = settings.get('asr_python') or sys.executable
+    env = os.environ.copy()
+    # whisper.load_audio() shells out to plain `ffmpeg`; make sure the configured
+    # ffmpeg directory is on PATH for the worker (the app may run from any cwd).
+    for key in ('ffmpeg_path', 'ffprobe_path'):
+        p = str(settings.get(key) or '')
+        d = os.path.dirname(p)
+        if d and os.path.isdir(d):
+            env['PATH'] = d + os.pathsep + env.get('PATH', '')
+            break
+    env['STORY_ASR_PATHS'] = json.dumps(settings.get('asr_bootstrap_paths') or [])
+    env['PYTHONIOENCODING'] = 'utf-8'
+    env['PYTHONUTF8'] = '1'
+    env['HF_HUB_OFFLINE'] = '1'
+    env['TRANSFORMERS_OFFLINE'] = '1'
+    env['TOKENIZERS_PARALLELISM'] = 'false'
+    flags = 0x08000000 if os.name == 'nt' else 0
+    cmd = [py, '-u', str(WORKER), '--manifest', str(mpath)]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace',
+                                env=env, bufsize=1, creationflags=flags)
+    except Exception as e:
+        if log:
+            log(f'{engine}: 无法启动 ASR worker: {e}')
+        return -1
+
+    def reader():
+        try:
+            for line in proc.stdout:  # type: ignore[union-attr]
+                line = line.rstrip('\r\n')
+                if not line.strip():
+                    continue
+                ev = None
+                if line.lstrip().startswith('{') and '"event"' in line:
+                    try:
+                        ev = json.loads(line)
+                    except Exception:
+                        ev = None
+                if ev is None:
+                    if log:
+                        log(f'[{engine}] {line[:2000]}')
+                    continue
+                if on_event:
+                    try:
+                        on_event(ev)
+                    except Exception as e:
+                        if log:
+                            log(f'{engine}: on_event error: {e}')
+        finally:
+            try:
+                proc.stdout.close()  # type: ignore[union-attr]
+            except Exception:
+                pass
+
+    t = threading.Thread(target=reader, name=f'asr-{engine}-reader', daemon=True)
+    t.start()
+    rc = proc.wait()
+    t.join(timeout=30)
+    return rc

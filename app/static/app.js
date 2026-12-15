@@ -1,0 +1,796 @@
+(function () {
+  'use strict';
+
+  var state = {
+    batches: [],
+    currentId: null,
+    current: null,
+    selectedGid: null,
+    detail: null,
+    detailGid: null,
+    detailSig: '',
+    settings: null,
+    pollBusy: false,
+    uploadBusy: false,
+    toastTimer: null
+  };
+
+  function $(sel) { return document.querySelector(sel); }
+  function byId(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+  }
+
+  async function api(url, opt) {
+    var res = await fetch(url, opt || {});
+    if (!res.ok) {
+      var msg = res.status + ' ' + res.statusText;
+      try {
+        var j = await res.json();
+        if (j && j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+      } catch (e) {}
+      throw new Error(msg);
+    }
+    var ct = res.headers.get('content-type') || '';
+    if (ct.indexOf('application/json') >= 0) return await res.json();
+    return await res.text();
+  }
+
+  function jsonPost(url, body) {
+    return api(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  }
+
+  function toast(msg, sticky) {
+    var el = byId('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    if (!sticky) state.toastTimer = setTimeout(function () { el.hidden = true; }, 3600);
+  }
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    var mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+    return (h ? h + ':' : '') + mm + ':' + ss;
+  }
+
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+    return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+  }
+
+  function fmtDate(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d.getTime())) return s;
+    return d.toLocaleString('zh-CN', {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'});
+  }
+
+  var STATUS_LABEL = {
+    uploading: '上传中', queued_scan: '等待扫描', scanning: '扫描去重中', ready: '已扫描，待处理',
+    queued: '排队中', processing: '处理中', done: '已完成', partial: '部分完成，待继续', failed: '失败'
+  };
+  var PHASE_LABEL = {
+    init: '准备中', scan: '扫描文件夹', probe: '读取元数据', dedupe: '内容去重', ready: '扫描完成',
+    prep: '预处理音频', 'asr:whisper': 'Whisper 识别', 'asr:qwen3': 'Qwen3-ASR 识别',
+    consensus: '双 ASR 共识', translate: '翻译字幕', summary: '故事总结',
+    done: '全部完成', partial: '部分完成', needs_key: '等待 API Key'
+  };
+  var ENGINE_LABEL = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
+  var STAGE_LABEL = {prep: '准备', consensus: '共识', translate: '翻译', summary: '总结'};
+  var CHANNEL_LABEL = {
+    mono: '单声道', same: '左右声道一致', only_left: '仅左声道有声', only_right: '仅右声道有声',
+    different: '左右声道差异较大', partial: '左右声道部分相关', multichannel: '多声道', silent: '近乎无声', unknown: '无法判断'
+  };
+  var OUTPUT_LABEL = {
+    'original.srt': '原文字幕 SRT', 'translated.srt': '中文翻译 SRT', 'bilingual.srt': '双语 SRT',
+    'story.md': '故事总结 MD', 'story.json': '故事 JSON', 'translation_qa.json': '翻译 QA',
+    'consensus.json': '共识明细 JSON', 'conflicts.json': '冲突清单 JSON', 'prep.json': '预处理记录',
+    'translation.json': '译文 JSON', 'asr_whisper.json': 'Whisper 原始结果', 'asr_qwen3.json': 'Qwen3 原始结果'
+  };
+  var OUTPUT_ORDER = ['original.srt', 'translated.srt', 'bilingual.srt', 'story.md', 'story.json',
+    'translation_qa.json', 'consensus.json', 'conflicts.json', 'translation.json', 'prep.json',
+    'asr_whisper.json', 'asr_qwen3.json'];
+
+  function statusBadge(status) {
+    return '<span class="status-badge status-' + esc(status) + '">' + esc(STATUS_LABEL[status] || status || '未知') + '</span>';
+  }
+
+  function progressPercent(b) {
+    if (b.status === 'done') return 100;
+    var p = b.progress || {};
+    if (Number(p.total) > 0) return Math.max(2, Math.min(99, Math.round(Number(p.done) / Number(p.total) * 100)));
+    return 0;
+  }
+
+  function stageChips(g) {
+    var st = g.stages || {};
+    var names = ['prep', 'asr:whisper', 'asr:qwen3', 'consensus', 'translate', 'summary'];
+    var html = '<div class="stage">';
+    for (var i = 0; i < names.length; i++) {
+      var n = names[i];
+      if (n === 'asr:whisper' && !('asr:whisper' in st)) continue;
+      if (n === 'asr:qwen3' && !('asr:qwen3' in st)) continue;
+      var label = n.indexOf('asr:') === 0 ? (n === 'asr:whisper' ? 'Whisper' : 'Qwen3') : (STAGE_LABEL[n] || n);
+      var cls = st[n] === 'done' ? 'ok' : ((g.status === 'failed') ? 'err' : '');
+      html += '<span class="' + cls + '">' + esc(label) + '</span>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function groupCardHtml(g, active) {
+    var rep = g.representative || {};
+    var tags = '<span class="tag">' + esc(fmtDur(rep.duration)) + '</span>';
+    if (rep.channels) tags += '<span class="tag">' + esc(rep.channels) + 'ch</span>';
+    if (g.duplicate_links && g.duplicate_links.length) tags += '<span class="tag green">合并 ' + g.duplicate_links.length + ' 个重复</span>';
+    if (g.conflict_count) tags += '<span class="tag orange">待确认 ' + g.conflict_count + '</span>';
+    if (g.agreement_rate != null) tags += '<span class="tag">一致率 ' + Math.round(Number(g.agreement_rate) * 100) + '%</span>';
+    if (g.status === 'failed') tags += '<span class="tag red">失败</span>';
+    var title = g.title || rep.rel || g.id;
+    return '<div class="group-card' + (active ? ' active' : '') + '" data-gid="' + esc(g.id) + '">' +
+      '<div class="gc-title">' + esc(title) + '</div>' +
+      '<div class="gc-path">' + esc(rep.rel || '') + '</div>' +
+      '<div class="gc-tags">' + tags + '</div>' + stageChips(g) + '</div>';
+  }
+
+  function renderBatchList() {
+    var el = byId('batchList');
+    if (!state.batches.length) {
+      el.innerHTML = '<div class="empty">还没有批次。把文件夹拖进上面的区域，或者填一个本机路径。</div>';
+      byId('batchCount').textContent = '';
+      return;
+    }
+    byId('batchCount').textContent = state.batches.length + ' 个批次';
+    var html = '';
+    for (var i = 0; i < state.batches.length; i++) {
+      var b = state.batches[i];
+      var st = b.stats || {};
+      var pct = progressPercent(b);
+      var active = b.id === state.currentId;
+      html += '<div class="batch-card' + (active ? ' active' : '') + '" data-batch-id="' + esc(b.id) + '">' +
+        '<div><div class="bc-name">' + esc(b.name || '未命名批次') + '</div>' +
+        '<div class="bc-meta">' + esc(fmtDate(b.created_at)) + ' · ' +
+        (st.files != null ? ('文件 ' + st.files + ' → 唯一 ' + (st.unique || 0)) : '等待扫描') + '</div></div>' +
+        '<div class="bc-right">' + statusBadge(b.status) +
+        '<div class="bc-progress">' + esc(PHASE_LABEL[(b.progress || {}).phase] || (b.progress || {}).phase || '') +
+        '<div class="mini-bar"><i style="width:' + pct + '%"></i></div></div></div></div>';
+    }
+    el.innerHTML = html;
+  }
+
+  async function loadBatches() {
+    var r = await api('/api/batches');
+    state.batches = r.batches || [];
+    renderBatchList();
+  }
+
+  function renderBatchHeader() {
+    var b = state.current;
+    if (!b) return;
+    byId('batchTitle').textContent = b.name || '未命名批次';
+    byId('batchMeta').textContent = (b.source || '') + ' · 创建于 ' + (b.created_at || '');
+    byId('phaseText').textContent = PHASE_LABEL[(b.progress || {}).phase] || (b.progress || {}).phase || '准备中';
+    var p = b.progress || {};
+    byId('phaseCount').textContent = p.total ? (p.done + ' / ' + p.total) : '';
+    byId('phaseMessage').textContent = p.message || '';
+    byId('progressFill').style.width = progressPercent(b) + '%';
+    var notice = byId('noticeBox'), err = byId('errorBox');
+    if (b.notice) { notice.textContent = b.notice; notice.hidden = false; } else notice.hidden = true;
+    if (b.error) { err.textContent = b.error; err.hidden = false; } else err.hidden = true;
+    var s = b.stats || {};
+    var stats = [
+      ['files', '文件'], ['unique', '唯一音频'], ['duplicates_removed', '去掉重复'],
+      ['done', '已完成'], ['failed', '失败'], ['conflicts', '待确认冲突']
+    ];
+    var html = '';
+    for (var i = 0; i < stats.length; i++) {
+      html += '<div class="stat"><strong>' + esc(s[stats[i][0]] == null ? 0 : s[stats[i][0]]) + '</strong><span>' + stats[i][1] + '</span></div>';
+    }
+    byId('batchStats').innerHTML = html;
+
+    var btn = byId('btnProcess');
+    var running = !!b.running || ['uploading', 'queued_scan', 'scanning', 'queued', 'processing'].indexOf(b.status) >= 0;
+    btn.disabled = running || b.status === 'done' || !b.groups || !b.groups.length;
+    if (running) btn.textContent = '处理中…';
+    else if (b.status === 'done') btn.textContent = '已完成';
+    else btn.textContent = '继续处理';
+    byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
+  }
+
+  function renderGroupList() {
+    var el = byId('groupList');
+    var b = state.current;
+    if (!b) { el.innerHTML = ''; return; }
+    var gs = b.groups || [];
+    if (!gs.length) { el.innerHTML = '<div class="empty">还没有唯一音频。</div>'; return; }
+    var html = '';
+    for (var i = 0; i < gs.length; i++) html += groupCardHtml(gs[i], gs[i].id === state.selectedGid);
+    el.innerHTML = html;
+  }
+
+  function groupById(gid) {
+    if (!state.current) return null;
+    var gs = state.current.groups || [];
+    for (var i = 0; i < gs.length; i++) if (gs[i].id === gid) return gs[i];
+    return null;
+  }
+
+  function gSig(g) {
+    if (!g) return '';
+    return JSON.stringify([g.status, g.stages || {}, g.conflict_count || 0, g.agreement_rate,
+      g.title || '', g.error || '', g.channel ? 1 : 0]);
+  }
+
+  function channelHtml(g) {
+    var c = g.channel;
+    if (!c) return '<div class="hint">还没有做预处理。完成后这里会显示声道分析。</div>';
+    var kind = CHANNEL_LABEL[c.kind] || c.kind || '未知';
+    var stats = c.stats || {};
+    var nums = '';
+    if (stats.rms_left != null) {
+      nums = '<div class="channel-numbers">左 RMS ' + esc(stats.rms_left) + ' · 右 RMS ' + esc(stats.rms_right) +
+        ' · 左右相关度 ' + esc(stats.corr) + '</div>';
+    }
+    return '<div class="channel-box"><strong>声道分析：' + esc(kind) + '</strong><div>' + esc(c.advice || '') + '</div>' + nums + '</div>';
+  }
+
+  function storyHtml(story) {
+    if (!story) return '<div class="hint">完成翻译后会在这里生成故事总结。</div>';
+    var h = '<div class="story">';
+    if (story.title) h += '<div class="story-title">' + esc(story.title) + '</div>';
+    if (story.logline) h += '<div class="logline">' + esc(story.logline) + '</div>';
+    h += '<div class="synopsis">' + esc(story.synopsis || '') + '</div>';
+    h += '<div class="story-cols"><div>';
+    if (story.characters && story.characters.length) {
+      h += '<div class="mini-h">角色</div>';
+      for (var i = 0; i < story.characters.length; i++) {
+        var c = story.characters[i];
+        var extra = [c.role, c.description].filter(Boolean).join('，');
+        h += '<div class="bullet"><b>' + esc(c.name) + '</b>' + (extra ? '：' + esc(extra) : '') + '</div>';
+      }
+    }
+    if (story.tags && story.tags.length) {
+      h += '<div class="mini-h" style="margin-top:12px">标签</div><div class="pill-list">';
+      for (var j = 0; j < story.tags.length; j++) h += '<span class="tag green">' + esc(story.tags[j]) + '</span>';
+      h += '</div>';
+    }
+    if (story.content_warnings && story.content_warnings.length) {
+      h += '<div class="mini-h" style="margin-top:12px">内容提示</div>';
+      for (var k = 0; k < story.content_warnings.length; k++) h += '<div class="bullet">' + esc(story.content_warnings[k]) + '</div>';
+    }
+    h += '</div><div>';
+    if (story.plot && story.plot.length) {
+      h += '<div class="mini-h">分段时间线</div>';
+      for (var a = 0; a < story.plot.length; a++) {
+        var it = story.plot[a];
+        h += '<div class="timeline-item"><span class="tm">' + esc(it.time_label || '') + '</span><div><b>' +
+          esc(it.title || '') + '</b> ' + esc(it.summary || '') + '</div></div>';
+      }
+    }
+    if (story.highlights && story.highlights.length) {
+      h += '<div class="mini-h" style="margin-top:12px">亮点</div>';
+      for (var b = 0; b < story.highlights.length; b++) {
+        var hi = story.highlights[b];
+        h += '<div class="bullet"><span class="tm">' + esc(hi.time_label || '') + '</span> ' + esc(hi.reason || '') + '</div>';
+      }
+    }
+    if (story.warnings && story.warnings.length) {
+      h += '<div class="hint" style="margin-top:10px">已丢弃 ' + story.warnings.length + ' 条无效的时间引用（未写入档案）。</div>';
+    }
+    h += '</div></div></div>';
+    return h;
+  }
+
+  function conflictItemHtml(u, consensus) {
+    var pe = consensus.primary_engine || '主 ASR';
+    var se = consensus.secondary_engine || '校验 ASR';
+    var kindLabel = u.kind === 'conflict' ? '冲突' : (u.kind === 'minor' ? '有差异' : (u.kind === 'secondary_only' ? '仅校验 ASR 有' : u.kind));
+    var cls = u.kind === 'conflict' ? 'tag red' : 'tag orange';
+    var sim = (u.similarity == null) ? '' : (Math.round(Number(u.similarity) * 100) + '%');
+    var chosenPrimary = u.reviewed && u.final_source === 'primary';
+    var chosenSecondary = u.reviewed && u.final_source === 'secondary';
+    var h = '<div class="conflict-item' + (u.reviewed ? ' resolved' : '') + '" data-unit="' + esc(u.id) + '">';
+    h += '<div class="conflict-meta"><span class="time">' + esc(fmtTimestamp(u.start)) + ' – ' + esc(fmtTimestamp(u.end)) + '</span>' +
+      '<span class="' + cls + '">' + esc(kindLabel) + '</span>' +
+      (sim ? '<span>文本相似度 ' + esc(sim) + '</span>' : '') +
+      (u.reviewed ? '<span class="tag green">已确认</span>' : '') + '</div>';
+    h += '<div class="conflict-choices">';
+    h += '<button type="button" class="choice' + (chosenPrimary ? ' chosen' : '') + (u.primary_text ? '' : ' empty-text') + '" data-resolve-choice="primary">' +
+      '<span class="choice-label">主 ASR · ' + esc(ENGINE_LABEL[pe] || pe) + '</span><span class="choice-text">' +
+      esc(u.primary_text || '（主 ASR 这里没有文字）') + '</span></button>';
+    h += '<button type="button" class="choice' + (chosenSecondary ? ' chosen' : '') + (u.secondary_text ? '' : ' empty-text') + '" data-resolve-choice="secondary">' +
+      '<span class="choice-label">校验 ASR · ' + esc(ENGINE_LABEL[se] || se) + '</span><span class="choice-text">' +
+      esc(u.secondary_text || '（校验 ASR 这里没有文字）') + '</span></button></div>';
+    h += '<div class="custom-row"><input class="custom-input" type="text" placeholder="或输入你确认后的文本…" value="' +
+      (u.reviewed && u.final_source === 'custom' ? esc(u.final_text || '') : '') + '">' +
+      '<button type="button" class="btn tiny ghost" data-resolve-choice="custom">用自定义文本</button></div>';
+    if (u.reviewed) {
+      var how = u.final_source === 'primary' ? ('主 ASR · ' + (ENGINE_LABEL[pe] || pe)) :
+        (u.final_source === 'secondary' ? ('校验 ASR · ' + (ENGINE_LABEL[se] || se)) : (u.final_source === 'custom' ? '自定义文本' : '已忽略'));
+      h += '<div class="resolved-label">已采用：' + esc(how) + ' <span>· 最终文本：' + esc(u.final_text || '（空，不写入字幕）') + '</span></div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  function fmtTimestamp(sec) {
+    sec = Math.max(0, Number(sec) || 0);
+    var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function conflictSection(detail) {
+    if (!detail || !detail.consensus) return '';
+    var c = detail.consensus;
+    var us = detail.conflicts || [];
+    var st = c.stats || {};
+    var h = '<div class="gd-block"><div class="conflict-headline"><h3>双 ASR 校验 · 待确认段落</h3>' +
+      '<span class="legend">主 ' + esc(ENGINE_LABEL[c.primary_engine] || c.primary_engine) + ' · 校验 ' +
+      esc(ENGINE_LABEL[c.secondary_engine] || c.secondary_engine || '无') + '</span></div>' +
+      '<div class="hint">共 ' + esc(st.total || 0) + ' 段，' + esc(st.agree || 0) + ' 段一致，' +
+      esc((st.minor || 0) + (st.conflict || 0)) + ' 段有差异，' + esc(st.secondary_only || 0) + ' 段只在副 ASR 出现，' +
+      '当前未确认 ' + esc(st.unresolved == null ? us.length : st.unresolved) + ' 段。' +
+      '选一个版本或输入你自己的文本；保存后请点“继续处理”重新翻译与总结。</div>';
+    if (!us.length) {
+      h += '<div class="hint" style="margin-top:8px">两套 ASR 在原文层全部一致，没有待确认段落。</div></div>';
+      return h;
+    }
+    h += '<div class="conflict-list">';
+    for (var i = 0; i < us.length; i++) h += conflictItemHtml(us[i], c);
+    h += '</div></div>';
+    return h;
+  }
+
+  function outputLinks(detail) {
+    var outs = detail.outputs || [];
+    if (!outs.length) return '<div class="hint">还没有输出文件。</div>';
+    var map = {};
+    for (var i = 0; i < outs.length; i++) map[outs[i].name] = outs[i];
+    var names = OUTPUT_ORDER.filter(function (n) { return !!map[n]; });
+    for (var j = 0; j < outs.length; j++) if (names.indexOf(outs[j].name) < 0) names.push(outs[j].name);
+    var h = '<div class="output-links">';
+    for (var k = 0; k < names.length; k++) {
+      var o = map[names[k]];
+      var important = ['original.srt', 'translated.srt', 'story.md'].indexOf(o.name) >= 0;
+      h += '<a class="out-link' + (important ? ' primary' : '') + '" href="' + esc(o.url) + '">' +
+        esc(OUTPUT_LABEL[o.name] || o.name) + ' <small>' + fmtSize(o.size) + '</small></a>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  function renderGroupDetail() {
+    var el = byId('groupDetail');
+    if (!state.detail) {
+      el.innerHTML = '<div class="empty">选择左侧的音频查看字幕、冲突与故事总结。</div>';
+      return;
+    }
+    var d = state.detail;
+    var g = d.group;
+    var rep = g.representative || {};
+    var h = '';
+    h += '<div class="gd-title">' + esc(g.title || rep.rel || g.id) + '</div>';
+    h += '<div class="gd-meta">' + esc(rep.rel || '') + ' · ' + esc(fmtDur(rep.duration)) + ' · ' +
+      esc(fmtSize(rep.size)) + ' · ' + esc(rep.codec || '') + ' · ' + esc(rep.channels || '?') + 'ch</div>';
+    if (g.error) h += '<div class="errorbox" style="margin-top:10px">' + esc(g.error) + '</div>';
+
+    h += '<div class="gd-block"><h3>声道与音频准备</h3>' + channelHtml(g) + '</div>';
+
+    if (g.asr_meta && Object.keys(g.asr_meta).length) {
+      h += '<div class="gd-block"><h3>两套 ASR</h3><div class="hint">';
+      var keys = Object.keys(g.asr_meta);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i], m = g.asr_meta[k] || {};
+        h += '<div><b>' + esc(ENGINE_LABEL[k] || k) + '</b>：模型 ' + esc(m.model || '?') +
+          ' · 语种 ' + esc(m.language || '?') + ' · ' + esc(m.units == null ? '?' : m.units) + ' 段' +
+          (m.elapsed != null ? ' · ' + esc(m.elapsed) + 's' : '') + '</div>';
+      }
+      h += '</div></div>';
+    }
+
+    h += '<div class="gd-block"><h3>下载</h3>' + outputLinks(d) + '</div>';
+    h += '<div class="gd-block"><h3>故事总结</h3>' + storyHtml(d.story) + '</div>';
+    h += conflictSection(d);
+
+    if (d.translation_qa) {
+      var qa = d.translation_qa;
+      h += '<div class="gd-block"><h3>翻译质量检查</h3><div class="qa-box"><strong>' + esc(qa.total || 0) +
+        ' 条译文</strong>，' + (qa.flagged ? ('<span style="color:#9a4a2c">' + esc(qa.flagged) + ' 条提示</span>') : '没有发现明显问题') + '。';
+      if (qa.issues && qa.issues.length) {
+        h += '<div class="qa-list">';
+        for (var q = 0; q < Math.min(qa.issues.length, 20); q++) {
+          var it = qa.issues[q];
+          h += '<div>#' + esc(it.id) + ' [' + esc(it.type) + '] ' + esc(it.detail) + '</div>';
+        }
+        if (qa.issues.length > 20) h += '<div>… 还有 ' + (qa.issues.length - 20) + ' 条</div>';
+        h += '</div>';
+      }
+      h += '</div></div>';
+    }
+
+    if (g.duplicate_links && g.duplicate_links.length) {
+      h += '<div class="gd-block"><h3>同内容重复文件</h3><div class="hint">只对代表文件做了 ASR；以下文件共享这份结果：</div>';
+      for (var z = 0; z < g.duplicate_links.length; z++) {
+        var dl = g.duplicate_links[z];
+        h += '<div class="bullet">' + esc(dl.rel) + ' <span class="muted">(' + esc(dl.kind || '') +
+          (dl.similarity != null ? ' · ' + esc(dl.similarity) : '') + ')</span></div>';
+      }
+      h += '</div>';
+    }
+    el.innerHTML = h;
+  }
+
+  async function fetchGroupDetail(gid) {
+    if (!state.currentId) return;
+    var d = await api('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(gid));
+    state.detail = d;
+    state.detailGid = gid;
+    var g = groupById(gid);
+    state.detailSig = g ? gSig(g) : '';
+    renderGroupDetail();
+    renderGroupList();
+    var logBox = document.querySelector('.logbox');
+    if (logBox && logBox.open) await loadLog();
+  }
+
+  async function selectGroup(gid) {
+    state.selectedGid = gid;
+    state.detail = null;
+    state.detailGid = null;
+    state.detailSig = '';
+    renderGroupList();
+    try { await fetchGroupDetail(gid); } catch (e) { toast('读取音频详情失败：' + e.message); }
+  }
+
+  function showBatchView() {
+    byId('batchView').hidden = !state.currentId;
+    if (state.currentId) renderBatchHeader();
+  }
+
+  async function selectBatch(id, scroll) {
+    state.currentId = id;
+    state.selectedGid = null;
+    state.detail = null;
+    state.detailGid = null;
+    state.detailSig = '';
+    renderBatchList();
+    try {
+      state.current = await api('/api/batches/' + encodeURIComponent(id));
+    } catch (e) {
+      toast('读取批次失败：' + e.message);
+      return;
+    }
+    showBatchView();
+    renderGroupList();
+    renderGroupDetail();
+    var logBox = document.querySelector('.logbox');
+    if (logBox) logBox.open = false;
+    if (scroll) byId('batchView').scrollIntoView({behavior: 'smooth', block: 'start'});
+    if (state.current.groups && state.current.groups.length) await selectGroup(state.current.groups[0].id);
+    if (state.currentId) await loadLog();
+  }
+
+  async function refreshCurrent() {
+    if (!state.currentId) return;
+    try { state.current = await api('/api/batches/' + encodeURIComponent(state.currentId)); } catch (e) { return; }
+    renderBatchHeader();
+    renderGroupList();
+    if (state.selectedGid) {
+      var g = groupById(state.selectedGid);
+      if (g && gSig(g) !== state.detailSig) {
+        try { await fetchGroupDetail(state.selectedGid); } catch (e) {}
+      }
+    } else if (state.current.groups && state.current.groups.length) {
+      await selectGroup(state.current.groups[0].id);
+    }
+  }
+
+  async function loadLog() {
+    if (!state.currentId) return;
+    var pre = byId('batchLog');
+    if (!pre) return;
+    try {
+      var r = await api('/api/batches/' + encodeURIComponent(state.currentId) + '/log');
+      pre.textContent = r.log || '（暂无日志）';
+      if (pre.parentElement && pre.parentElement.open) pre.scrollTop = pre.scrollHeight;
+    } catch (e) {}
+  }
+
+  async function poll() {
+    if (state.pollBusy) return;
+    state.pollBusy = true;
+    try {
+      await loadBatches();
+      if (state.currentId) await refreshCurrent();
+      var logBox = document.querySelector('.logbox');
+      if (logBox && logBox.open) await loadLog();
+    } catch (e) {
+      // polling errors are transient; don't spam the toast
+    } finally {
+      state.pollBusy = false;
+    }
+  }
+
+  function isAudioName(name) {
+    var m = String(name || '').toLowerCase().match(/\.[^.]+$/);
+    if (!m) return false;
+    return ['.wav', '.mp3', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.wma', '.aiff', '.aif', '.ape', '.wv', '.mp4', '.mkv', '.m4v', '.webm'].indexOf(m[0]) >= 0;
+  }
+
+  async function uploadFileList(entriesList) {
+    if (state.uploadBusy) { toast('上一次上传还在进行，请稍等。'); return; }
+    if (!entriesList.length) { toast('没有找到可识别的音频文件'); return; }
+    state.uploadBusy = true;
+    try {
+      var name = '上传的音频';
+      if (entriesList[0].path.indexOf('/') >= 0) name = entriesList[0].path.split('/')[0] || name;
+      toast('正在创建上传批次…', true);
+      var r = await jsonPost('/api/batches/create-upload', {name: name});
+      state.currentId = r.id;
+      await loadBatches();
+      for (var i = 0; i < entriesList.length; i++) {
+        var item = entriesList[i];
+        toast('上传 ' + (i + 1) + '/' + entriesList.length + '：' + item.file.name, true);
+        var fd = new FormData();
+        fd.append('file', item.file, item.file.name);
+        await api('/api/batches/' + encodeURIComponent(r.id) + '/upload?rel=' + encodeURIComponent(item.path), {method: 'POST', body: fd});
+      }
+      toast('上传完成，开始扫描去重…', false);
+      await jsonPost('/api/batches/' + encodeURIComponent(r.id) + '/scan-uploaded', {auto_process: true});
+      await loadBatches();
+      await selectBatch(r.id, true);
+    } catch (e) {
+      toast('上传失败：' + e.message);
+    } finally {
+      state.uploadBusy = false;
+    }
+  }
+
+  function readEntries(reader) {
+    return new Promise(function (resolve, reject) {
+      var all = [];
+      function step() {
+        reader.readEntries(function (entries) {
+          if (!entries.length) { resolve(all); }
+          else { all = all.concat(Array.prototype.slice.call(entries)); step(); }
+        }, reject);
+      }
+      step();
+    });
+  }
+
+  async function collectEntry(entry, prefix, out) {
+    if (entry.isFile) {
+      await new Promise(function (resolve) {
+        entry.file(function (file) { out.push({file: file, path: prefix + file.name}); resolve(); }, function () { resolve(); });
+      });
+    } else if (entry.isDirectory) {
+      var reader = entry.createReader();
+      try {
+        var children = await readEntries(reader);
+        for (var i = 0; i < children.length; i++) await collectEntry(children[i], prefix + entry.name + '/', out);
+      } catch (e) {}
+    }
+  }
+
+  async function startScanByPath() {
+    var path = byId('pathInput').value.trim();
+    if (!path) { toast('先填写本机文件夹路径。'); return; }
+    var btn = byId('btnScanPath');
+    btn.disabled = true;
+    try {
+      toast('正在创建批次并扫描…', true);
+      var r = await jsonPost('/api/batches/scan', {path: path, auto_process: true});
+      toast('已开始扫描与去重。', false);
+      await loadBatches();
+      await selectBatch(r.id, true);
+    } catch (e) {
+      toast('扫描失败：' + e.message);
+    } finally {
+      btn.disabled = false;
+      state.toastTimer = setTimeout(function () { byId('toast').hidden = true; }, 3600);
+    }
+  }
+
+  function fillSettingsForm(s) {
+    byId('setModel').value = s.deepseek_model || '';
+    byId('setBaseUrl').value = s.deepseek_base_url || '';
+    byId('setLang').value = s.source_language || 'ja';
+    byId('setPrimary').value = s.primary_engine || 'qwen3';
+    byId('chkQwen').checked = (s.asr_engines || []).indexOf('qwen3') >= 0;
+    byId('chkWhisper').checked = (s.asr_engines || []).indexOf('whisper') >= 0;
+    byId('setAsrPython').value = s.asr_python || '';
+    byId('setBootstrap').value = (s.asr_bootstrap_paths || []).join('\n');
+    byId('setWhisperPath').value = s.whisper_model_path || '';
+    byId('setQwenDir').value = s.qwen_asr_dir || '';
+    byId('setAlignerDir').value = s.qwen_aligner_dir || '';
+    byId('setFfmpeg').value = s.ffmpeg_path || '';
+    byId('setFfprobe').value = s.ffprobe_path || '';
+    byId('setApiKey').value = '';
+    byId('keyHint').textContent = s.deepseek_api_key_set ? ('已设置 · ' + s.deepseek_api_key_hint) : '未设置';
+  }
+
+  async function openSettings() {
+    try {
+      state.settings = await api('/api/settings');
+      fillSettingsForm(state.settings);
+      byId('settingsModal').hidden = false;
+      byId('settingsStatus').textContent = '';
+    } catch (e) { toast('读取设置失败：' + e.message); }
+  }
+
+  function closeSettings() { byId('settingsModal').hidden = true; }
+
+  async function saveSettings() {
+    var engines = [];
+    if (byId('chkQwen').checked) engines.push('qwen3');
+    if (byId('chkWhisper').checked) engines.push('whisper');
+    if (!engines.length) { toast('至少启用一个 ASR 引擎。'); return; }
+    var payload = {
+      deepseek_model: byId('setModel').value.trim(),
+      deepseek_base_url: byId('setBaseUrl').value.trim(),
+      source_language: byId('setLang').value,
+      primary_engine: byId('setPrimary').value,
+      asr_engines: engines,
+      asr_python: byId('setAsrPython').value.trim(),
+      asr_bootstrap_paths: byId('setBootstrap').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean),
+      whisper_model_path: byId('setWhisperPath').value.trim(),
+      qwen_asr_dir: byId('setQwenDir').value.trim(),
+      qwen_aligner_dir: byId('setAlignerDir').value.trim(),
+      ffmpeg_path: byId('setFfmpeg').value.trim(),
+      ffprobe_path: byId('setFfprobe').value.trim()
+    };
+    var k = byId('setApiKey').value.trim();
+    if (k) payload.deepseek_api_key = k;
+    try {
+      byId('settingsStatus').textContent = '正在保存…';
+      var s = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+      state.settings = s;
+      byId('settingsStatus').textContent = '已保存';
+      toast('设置已保存');
+      closeSettings();
+    } catch (e) { byId('settingsStatus').textContent = '保存失败：' + e.message; }
+  }
+
+  async function clearKey() {
+    if (!confirm('确定要清除已保存的 DeepSeek API Key 吗？')) return;
+    try {
+      state.settings = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({clear_api_key: true})});
+      fillSettingsForm(state.settings);
+      toast('已清除 API Key');
+    } catch (e) { toast('清除失败：' + e.message); }
+  }
+
+  async function resolveConflict(unitId, choice, itemEl) {
+    var text = '';
+    if (choice === 'custom') {
+      text = (itemEl.querySelector('.custom-input').value || '').trim();
+      if (!text) { toast('请先输入自定义文本。'); return; }
+    }
+    try {
+      await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/resolve',
+        {unit_id: unitId, choice: choice, text: text});
+      toast('已保存。请点击“继续处理”重新运行翻译与总结。');
+      await refreshCurrent();
+      await fetchGroupDetail(state.selectedGid);
+      await loadBatches();
+    } catch (e) { toast('保存失败：' + e.message); }
+  }
+
+  async function deleteBatch() {
+    if (!state.currentId) return;
+    if (!confirm('确定删除这个批次吗？生成的文件会一起删除。')) return;
+    try {
+      await api('/api/batches/' + encodeURIComponent(state.currentId), {method: 'DELETE'});
+      state.currentId = null; state.current = null; state.detail = null; state.selectedGid = null;
+      byId('batchView').hidden = true;
+      await loadBatches();
+      toast('批次已删除');
+    } catch (e) { toast('删除失败：' + e.message); }
+  }
+
+  function bindEvents() {
+    byId('btnRefresh').addEventListener('click', async function () {
+      try { await loadBatches(); if (state.currentId) await refreshCurrent(); toast('已刷新'); } catch (e) { toast('刷新失败：' + e.message); }
+    });
+    byId('btnSettings').addEventListener('click', openSettings);
+    byId('settingsModal').addEventListener('click', function (e) {
+      if (e.target && (e.target.dataset.close || e.target.closest('[data-close]'))) closeSettings();
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSettings(); });
+    byId('btnSaveSettings').addEventListener('click', saveSettings);
+    byId('btnClearKey').addEventListener('click', clearKey);
+
+    byId('btnScanPath').addEventListener('click', startScanByPath);
+    byId('pathInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startScanByPath(); });
+    byId('btnPickFolder').addEventListener('click', async function () {
+      try {
+        var r = await jsonPost('/api/pick-folder', {});
+        if (r && r.path) { byId('pathInput').value = r.path; await startScanByPath(); }
+      } catch (e) { toast('无法打开文件夹选择框：' + e.message + '。请手动粘贴路径。'); }
+    });
+
+    var dirInput = byId('dirInput');
+    byId('btnChooseDir').addEventListener('click', function () { dirInput.click(); });
+    dirInput.addEventListener('change', async function (e) {
+      var files = Array.prototype.slice.call(e.target.files || []);
+      var list = files.map(function (f) { return {file: f, path: f.webkitRelativePath || f.name}; }).filter(function (x) { return isAudioName(x.file.name); });
+      await uploadFileList(list);
+      e.target.value = '';
+    });
+
+    var dz = byId('dropzone');
+    dz.addEventListener('click', function (e) { if (e.target && e.target.tagName !== 'BUTTON') dirInput.click(); });
+    dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('drag'); });
+    dz.addEventListener('dragleave', function () { dz.classList.remove('drag'); });
+    dz.addEventListener('drop', async function (e) {
+      e.preventDefault(); dz.classList.remove('drag');
+      try {
+        var items = Array.prototype.slice.call(e.dataTransfer.items || []);
+        var roots = [];
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].webkitGetAsEntry) { var en = items[i].webkitGetAsEntry(); if (en) roots.push(en); }
+        }
+        var out = [];
+        if (roots.length) {
+          for (var j = 0; j < roots.length; j++) await collectEntry(roots[j], '', out);
+        } else {
+          var fs = Array.prototype.slice.call(e.dataTransfer.files || []);
+          for (var k = 0; k < fs.length; k++) out.push({file: fs[k], path: fs[k].webkitRelativePath || fs[k].name});
+        }
+        var audios = out.filter(function (x) { return isAudioName(x.file.name); });
+        await uploadFileList(audios);
+      } catch (err) { toast('拖入处理失败：' + err.message); }
+    });
+
+    byId('batchList').addEventListener('click', function (e) {
+      var c = e.target.closest('.batch-card');
+      if (c) selectBatch(c.dataset.batchId, true).catch(function (err) { toast('读取批次失败：' + err.message); });
+    });
+    byId('groupList').addEventListener('click', function (e) {
+      var c = e.target.closest('.group-card');
+      if (c) selectGroup(c.dataset.gid);
+    });
+    byId('groupDetail').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-resolve-choice]');
+      if (!b) return;
+      var item = b.closest('.conflict-item');
+      if (!item) return;
+      resolveConflict(item.dataset.unit, b.dataset.resolveChoice, item);
+    });
+    byId('btnProcess').addEventListener('click', async function () {
+      try {
+        byId('btnProcess').disabled = true;
+        await api('/api/batches/' + encodeURIComponent(state.currentId) + '/process', {method: 'POST'});
+        await loadBatches(); await refreshCurrent();
+        toast('继续处理已开始');
+      } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
+    });
+    byId('btnDeleteBatch').addEventListener('click', deleteBatch);
+    var logBox = document.querySelector('.logbox');
+    if (logBox) logBox.addEventListener('toggle', function () { if (logBox.open) loadLog(); });
+  }
+
+  async function init() {
+    bindEvents();
+    try {
+      await loadBatches();
+      if (state.batches.length) {
+        var auto = state.batches.filter(function (b) { return b.running; })[0] || state.batches[0];
+        await selectBatch(auto.id, false);
+      }
+    } catch (e) { toast('初始化失败：' + e.message); }
+    setInterval(poll, 2500);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

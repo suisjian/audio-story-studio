@@ -1,0 +1,14 @@
+# runtime data (settings with API key, batches, uploads) - NEVER commit
+data/
+models/
+.vendor/
+.venv/
+.asr-venv/
+
+__pycache__/
+*.py[cod]
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

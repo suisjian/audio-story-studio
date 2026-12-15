@@ -1,0 +1,376 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, pipeline
+from .consensus import public_conflicts, resolve_unit, write_consensus_files
+from .store import atomic_write_json, store
+
+ROOT_DIR = config.ROOT_DIR
+STATIC_DIR = ROOT_DIR / 'app' / 'static'
+config.init_settings()
+
+app = FastAPI(title='Audio Story Studio', version='0.1.0')
+
+
+@app.get('/')
+def index():
+    return FileResponse(STATIC_DIR / 'index.html')
+
+
+if STATIC_DIR.exists():
+    app.mount('/static', StaticFiles(directory=str(STATIC_DIR)), name='static')
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+
+@app.get('/api/settings')
+def get_settings():
+    return config.public_settings()
+
+
+@app.put('/api/settings')
+def put_settings(payload: dict[str, Any] = Body(...)):
+    allowed = set(config.DEFAULT_SETTINGS.keys())
+    clean: dict[str, Any] = {}
+    for k, v in payload.items():
+        if k == 'deepseek_api_key':
+            if v:
+                clean[k] = str(v).strip()
+        elif k == 'clear_api_key':
+            if v:
+                clean[k] = True
+        elif k in allowed:
+            clean[k] = v
+    if 'asr_engines' in clean:
+        clean['asr_engines'] = [e for e in clean['asr_engines'] if e in ('whisper', 'qwen3')]
+        if not clean['asr_engines']:
+            raise HTTPException(400, '至少启用一个 ASR 引擎')
+    s = config.load_settings()
+    s.update({k: v for k, v in clean.items() if k in allowed})
+    if clean.get('clear_api_key'):
+        s['deepseek_api_key'] = ''
+    if s.get('primary_engine') not in (s.get('asr_engines') or []):
+        s['primary_engine'] = (s.get('asr_engines') or ['whisper'])[0]
+    config.save_settings(s)
+    return config.public_settings()
+
+
+@app.post('/api/pick-folder')
+def pick_folder():
+    try:
+        path = _pick_folder_native()
+        return {'path': path}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'detail': str(e)})
+
+
+def _pick_folder_native() -> str | None:
+    if os.name != 'nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class BROWSEINFOW(ctypes.Structure):
+        _fields_ = [
+            ('hwndOwner', wintypes.HWND),
+            ('pidlRoot', ctypes.c_void_p),
+            ('pszDisplayName', wintypes.LPWSTR),
+            ('lpszTitle', wintypes.LPCWSTR),
+            ('ulFlags', wintypes.UINT),
+            ('lpfn', ctypes.c_void_p),
+            ('lParam', wintypes.LPARAM),
+            ('iImage', ctypes.c_int),
+        ]
+
+    shell32 = ctypes.windll.shell32
+    ole32 = ctypes.windll.ole32
+    try:
+        ole32.CoInitialize(None)
+    except Exception:
+        pass
+    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
+    shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+    shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
+    shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    buf = ctypes.create_unicode_buffer(260)
+    bi = BROWSEINFOW()
+    bi.hwndOwner = None
+    bi.pszDisplayName = ctypes.cast(buf, wintypes.LPWSTR)
+    bi.lpszTitle = '选择音频文件夹'
+    bi.ulFlags = 0x0001 | 0x0040 | 0x0010
+    pidl = shell32.SHBrowseForFolderW(ctypes.byref(bi))
+    if not pidl:
+        return None
+    pathbuf = ctypes.create_unicode_buffer(1024)
+    shell32.SHGetPathFromIDListW(pidl, pathbuf)
+    ole32.CoTaskMemFree(pidl)
+    return pathbuf.value or None
+
+
+# ---------------------------------------------------------------------------
+# Batches: scan / upload / list / detail
+# ---------------------------------------------------------------------------
+
+@app.post('/api/batches/scan')
+def scan_batch(payload: dict[str, Any] = Body(...)):
+    path = str(payload.get('path') or '').strip().strip('"')
+    if not path:
+        raise HTTPException(400, '请填写音频文件夹路径')
+    p = Path(path).expanduser()
+    if not p.exists() or not p.is_dir():
+        raise HTTPException(400, f'文件夹不存在：{path}')
+    auto = bool(payload.get('auto_process', True))
+    name = str(payload.get('name') or '').strip() or p.name or '音频文件夹'
+    b = store.new_batch(name, str(p.resolve()), kind='path')
+    b['status'] = 'queued_scan'
+    store.save(b)
+    ok = pipeline.submit_scan(b['id'], auto_process=auto)
+    if not ok:
+        raise HTTPException(409, '这个批次已经在运行')
+    return {'id': b['id']}
+
+
+@app.post('/api/batches/create-upload')
+def create_upload(payload: dict[str, Any] = Body(...)):
+    name = str(payload.get('name') or '').strip() or '上传的音频文件夹'
+    b = store.new_batch(name, '', kind='upload')
+    b['source'] = str(config.UPLOADS_DIR / b['id'])
+    Path(b['source']).mkdir(parents=True, exist_ok=True)
+    b['status'] = 'uploading'
+    store.save(b)
+    return {'id': b['id']}
+
+
+def _safe_rel(rel: str) -> list[str]:
+    rel = (rel or '').replace('\\', '/').strip('/')
+    parts = [p for p in rel.split('/') if p not in ('', '.')]
+    if not parts or any(p == '..' or ':' in p for p in parts):
+        raise HTTPException(400, '非法的相对路径')
+    return parts
+
+
+@app.post('/api/batches/{bid}/upload')
+async def upload_file(bid: str, rel: str = Query(...), file: UploadFile = File(...)):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if b.get('kind') != 'upload':
+        raise HTTPException(400, '不是上传类型的批次')
+    parts = _safe_rel(rel)
+    base = (config.UPLOADS_DIR / bid).resolve()
+    dest = (base / Path(*parts)).resolve()
+    if base not in dest.parents:
+        raise HTTPException(400, '非法的上传路径')
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    size = 0
+    with dest.open('wb') as f:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            size += len(chunk)
+    await file.close()
+    return {'ok': True, 'rel': '/'.join(parts), 'size': size}
+
+
+@app.post('/api/batches/{bid}/scan-uploaded')
+def scan_uploaded(bid: str, payload: dict[str, Any] = Body(default={})):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if b.get('kind') != 'upload':
+        raise HTTPException(400, '不是上传类型批次')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '正在进行中')
+    b['status'] = 'queued_scan'
+    store.save(b)
+    auto = bool(payload.get('auto_process', True))
+    if not pipeline.submit_scan(bid, auto_process=auto):
+        raise HTTPException(409, '正在排队')
+    return {'ok': True, 'id': bid}
+
+
+def _batch_brief(b: dict[str, Any]) -> dict[str, Any]:
+    return {
+        'id': b.get('id'), 'name': b.get('name'), 'status': b.get('status'),
+        'source': b.get('source'), 'kind': b.get('kind'), 'created_at': b.get('created_at'),
+        'progress': b.get('progress'), 'stats': b.get('stats'), 'error': b.get('error'),
+        'notice': b.get('notice'), 'running': pipeline.is_running(b.get('id', '')),
+    }
+
+
+@app.get('/api/batches')
+def list_batches():
+    bs = store.list()
+    return {'batches': [_batch_brief(b) for b in bs]}
+
+
+def _group_outputs(bid: str, gid: str) -> list[dict[str, Any]]:
+    gd = store.group_dir(bid, gid)
+    if not gd.exists():
+        return []
+    items = []
+    for p in sorted(gd.glob('*')):
+        if p.is_file() and p.name != 'prepared.wav':
+            items.append({'name': p.name, 'size': p.stat().st_size,
+                          'url': f'/api/batches/{bid}/groups/{gid}/files/{p.name}'})
+    return items
+
+
+@app.get('/api/batches/{bid}')
+def get_batch(bid: str):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    out = copy.deepcopy(b)
+    out['running'] = pipeline.is_running(bid)
+    for g in out.get('groups', []):
+        g['outputs'] = _group_outputs(bid, g['id'])
+    return out
+
+
+@app.get('/api/batches/{bid}/groups/{gid}')
+def get_group(bid: str, gid: str):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    gd = store.group_dir(bid, gid)
+    out: dict[str, Any] = {'group': copy.deepcopy(g), 'outputs': _group_outputs(bid, gid)}
+    try:
+        cp = gd / 'consensus.json'
+        if cp.exists():
+            c = json.loads(cp.read_text(encoding='utf-8'))
+            out['consensus'] = c
+            out['conflicts'] = public_conflicts(c)
+        sp = gd / 'story.json'
+        if sp.exists():
+            out['story'] = json.loads(sp.read_text(encoding='utf-8'))
+        qp = gd / 'translation_qa.json'
+        if qp.exists():
+            out['translation_qa'] = json.loads(qp.read_text(encoding='utf-8'))
+        tp = gd / 'translation.json'
+        if tp.exists():
+            out['translation_items'] = json.loads(tp.read_text(encoding='utf-8')).get('items', [])
+    except Exception:
+        pass
+    return out
+
+
+@app.get('/api/batches/{bid}/groups/{gid}/files/{name}')
+def group_file(bid: str, gid: str, name: str):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if Path(name).name != name:
+        raise HTTPException(400, '非法文件名')
+    gd = store.group_dir(bid, gid).resolve()
+    p = (gd / name).resolve()
+    if gd not in p.parents or not p.exists():
+        raise HTTPException(404, '文件不存在')
+    return FileResponse(str(p), filename=name)
+
+
+@app.post('/api/batches/{bid}/process')
+def process_batch(bid: str):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        return {'ok': True, 'already_running': True}
+    if b.get('status') in ('uploading', 'queued_scan', 'scanning'):
+        raise HTTPException(409, '还在扫描或上传中')
+    if not b.get('groups'):
+        raise HTTPException(400, '还没有可处理的音频')
+    b['status'] = 'queued'
+    b['notice'] = None
+    store.save(b)
+    if not pipeline.submit_process(bid):
+        raise HTTPException(409, '已经在运行')
+    return {'ok': True}
+
+
+@app.get('/api/batches/{bid}/log')
+def get_log(bid: str):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    return {'log': store.read_log(bid, tail=300)}
+
+
+@app.delete('/api/batches/{bid}')
+def delete_batch(bid: str):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '正在运行，不能删除')
+    store.delete(bid)
+    return {'ok': True}
+
+
+@app.post('/api/batches/{bid}/groups/{gid}/resolve')
+def resolve_conflict(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    unit_id = str(payload.get('unit_id') or payload.get('id') or '')
+    choice = str(payload.get('choice') or '')
+    text = payload.get('text')
+    if not unit_id or not choice:
+        raise HTTPException(400, '缺少 unit_id 或 choice')
+    cp = store.group_dir(bid, gid) / 'consensus.json'
+    if not cp.exists():
+        raise HTTPException(400, '还没有共识结果')
+    c = json.loads(cp.read_text(encoding='utf-8'))
+    try:
+        u = resolve_unit(c, unit_id, choice, text)
+    except KeyError:
+        raise HTTPException(404, '段落不存在')
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    write_consensus_files(store.group_dir(bid, gid), c)
+    g['conflict_count'] = int(c.get('stats', {}).get('unresolved') or 0)
+    g.setdefault('stats', {})['consensus'] = c.get('stats')
+    st = g.setdefault('stages', {})
+    st.pop('translate', None)
+    st.pop('summary', None)
+    if g.get('status') == 'done':
+        g['status'] = 'pending'
+    else:
+        g['status'] = 'pending'
+    b['status'] = 'partial'
+    b['notice'] = '已保存冲突裁决。请点击“继续处理”重新运行翻译和总结。'
+    store.log(bid, f'{gid}: 人工裁决 {unit_id} -> {u.get("final_source")}')
+    store.save(b)
+    return {'ok': True, 'unit': u, 'stats': c.get('stats'), 'needs_reprocess': True}
+
+
+@app.get('/api/health')
+def health():
+    s = config.load_settings()
+    return {'ok': True, 'version': '0.1.0',
+            'ffmpeg': s.get('ffmpeg_path'), 'ffprobe': s.get('ffprobe_path'),
+            'asr_python': s.get('asr_python') or sys.executable}
