@@ -86,8 +86,7 @@ def analyze_channels(ffmpeg: str, path: str, duration: float, channels: int) -> 
     elif corr >= 0.97:
         kind, sug, advice = 'same', 'left', '左右声道内容基本相同；取一条声道，避免混音带来的梳状滤波。'
     elif corr < 0.30:
-        kind, sug, advice = 'different', 'mix',
-        '左右声道差异很大：可能是双耳录音（同一内容的两路麦克风），也可能是左右分别有不同声音。当前仍按常规混为单声道；如怀疑左右是不同人声，请在审阅时留意漏字或串话。'
+        kind, sug, advice = 'different', 'mix', '左右声道差异很大：可能是双耳录音（同一内容的两路麦克风），也可能是左右分别有不同声音。当前仍按常规混为单声道；如怀疑左右是不同人声，请在审阅时留意漏字或串话。'
     else:
         kind, sug, advice = 'partial', 'mix', '左右声道部分相关，按常规混为单声道。'
     result.update({'kind': kind, 'suggestion': sug, 'advice': advice})
