@@ -687,28 +687,36 @@
     var cmp = d.translation_compare;
     if (!cmp || !cmp.items) return '';
     var items = cmp.items || [];
-    var st = cmp.stats || {};
-    var h = '<div class="gd-block" id="translationCompare"><h3>字幕校对 · 原文 / 翻译字幕 / 海南鸡 v2 直译</h3>';
-    h += '<div class="hint">这一块保留三行对照：<b>原文字幕</b>（ASR 识别）、<b>翻译字幕</b>（' +
-      esc(cmp.translated_provider || '文本翻译') + '）、<b>海南鸡 v2 直译</b>（音频直接输出中文）。<br>' +
-      '⚠ <b>海南鸡 v2 只生成中文直译，不生成原文</b>；原文一栏来自 ASR 的日文字幕。相似度仅供校对参考（低于 ' +
-      Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度）。</div>';
-    h += '<div class="compare-toolbar"><b>' + esc(st.total || items.length) + '</b> 条 · 低相似度 <b>' + esc(st.low_similarity || 0) +
-      '</b> 条 <label class="compare-filter"><input type="checkbox" id="chkCompareDiffOnly"> 只看低相似度差异</label></div>';
-    h += '<div class="compare-list">';
+    var origLabel = cmp.original_label || (cmp.original_engine ? engineLabel(cmp.original_engine) : '');
+    if (!origLabel && d.consensus && d.consensus.primary_engine) origLabel = engineLabel(d.consensus.primary_engine) || d.consensus.primary_engine;
+    if (!origLabel) origLabel = 'ASR 原文字幕';
+    var trLabel = cmp.translated_provider || '文本翻译';
+    var crLabel = cmp.direct_model || '海南鸡 v2 直译';
+    var h = '<div class="gd-block" id="translationCompare"><h3>字幕校对 · 原文 / 翻译卡片</h3>';
+    h += '<div class="hint">左右两方各按“上面：原文卡片、下面：翻译卡片”展示：<br>' +
+      '• <b>左侧 · ' + esc(origLabel) + '</b>：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = ' + esc(trLabel) + ' 的中文翻译。<br>' +
+      '• <b>右侧 · ' + esc(crLabel) + '</b>：<b>此模型不生成原文</b>，上方原文卡片保留为提示；下面的翻译卡片 = 它直接输出的中文直译。<br>' +
+      '这里只并排呈现两方的原文与翻译卡片供你人工校对，不再自动标记“低相似度/错误”。</div>';
+    h += '<div class="proof-toolbar"><b>' + esc(items.length) + '</b> 条字幕 · 原文 / 翻译卡片</div>';
+    h += '<div class="proof-list">';
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
-      var sim = it.similarity == null ? '—' : (Math.round(Number(it.similarity) * 100) + '%');
-      h += '<div class="compare-card' + (it.different ? ' diff' : '') + '" data-diff="' + (it.different ? '1' : '0') + '">' +
-        '<div class="compare-head"><span class="time">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) + '</span>' +
-        '<span class="tag">#' + esc(it.id) + '</span>' +
-        '<span class="tag' + (it.different ? ' red' : ' green') + '">相似度 ' + esc(sim) + (it.different ? ' · 低相似度' : '') + '</span></div>' +
-        '<div class="compare-grid">' +
-        '<div class="compare-cell"><div class="compare-label">原文字幕（ASR）</div><div class="compare-text">' + esc(it.original || '（空）') + '</div></div>' +
-        '<div class="compare-cell"><div class="compare-label">翻译字幕</div><div class="compare-text">' + esc(it.translated || '（空）') + '</div></div>' +
-        '<div class="compare-cell chickenrice"><div class="compare-label">海南鸡 v2 直译 <span class="tag orange">此模型不生成原文</span></div>' +
-        '<div class="compare-text">' + esc(it.chickenrice || '（空）') + '</div></div>' +
-        '</div></div>';
+      h += '<div class="proof-card" data-id="' + esc(it.id) + '">' +
+        '<div class="proof-head"><span class="time">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) + '</span>' +
+        '<span class="tag">#' + esc(it.id) + '</span></div>' +
+        '<div class="proof-sides">' +
+          '<div class="proof-side asr">' +
+            '<div class="proof-side-title">' + esc(origLabel) + '</div>' +
+            '<div class="proof-block original"><div class="proof-label">原文</div><div class="proof-text">' + esc(it.original || '（空）') + '</div></div>' +
+            '<div class="proof-block translated"><div class="proof-label">翻译 <span class="proof-provider">' + esc(trLabel) + '</span></div><div class="proof-text">' + esc(it.translated || '（空）') + '</div></div>' +
+          '</div>' +
+          '<div class="proof-side chickenrice">' +
+            '<div class="proof-side-title">' + esc(crLabel) + '</div>' +
+            '<div class="proof-block original placeholder"><div class="proof-label">原文</div><div class="proof-text">此模型不生成原文（仅输出中文直译）</div></div>' +
+            '<div class="proof-block translated"><div class="proof-label">翻译</div><div class="proof-text">' + esc(it.chickenrice || '（空）') + '</div></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
     }
     h += '</div></div>';
     return h;
@@ -1551,12 +1559,6 @@
       var item = b.closest('.conflict-item');
       if (!item) return;
       resolveConflict(item.dataset.unit, b.dataset.resolveChoice, item);
-    });
-    byId('groupDetail').addEventListener('change', function (e) {
-      if (!e.target || e.target.id !== 'chkCompareDiffOnly') return;
-      var on = e.target.checked;
-      var cards = byId('groupDetail').querySelectorAll('#translationCompare .compare-card');
-      for (var i = 0; i < cards.length; i++) cards[i].style.display = (on && cards[i].dataset.diff !== '1') ? 'none' : '';
     });
     byId('btnProcess').addEventListener('click', async function () {
       try {

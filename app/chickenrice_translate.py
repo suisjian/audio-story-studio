@@ -180,10 +180,14 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any], audio_p
 
 def build_translation_compare(cues: list[dict[str, Any]], translated: list[dict[str, Any]],
                               direct: list[dict[str, Any]], *, translated_provider: str = '',
-                              direct_model: str = '', threshold: float = 0.5) -> dict[str, Any]:
-    """Compare the text translation with ChickenRice's direct Chinese translation.
+                              direct_model: str = '', original_engine: str = '', original_label: str = '',
+                              threshold: float = 0.5) -> dict[str, Any]:
+    """Build the data for the two-sided "字幕校对" (original/translation cards).
 
-    Returns a JSON-serialisable dict used by the "字幕校对" (proofreading) UI.
+    Each side shows an original-text card above a translation card:
+    * ASR side: original Japanese text (ASR) + text translation;
+    * ChickenRice side: original card is a placeholder (the model emits no
+      source transcript) + its direct Chinese output.
     """
     import difflib
     from .consensus import normalize_for_match
@@ -223,6 +227,8 @@ def build_translation_compare(cues: list[dict[str, Any]], translated: list[dict[
         'schema': 1,
         'threshold': float(threshold),
         'translated_provider': translated_provider,
+        'original_engine': original_engine,
+        'original_label': original_label,
         'direct_model': direct_model,
         'stats': {'total': n, 'low_similarity': flagged},
         'items': items,

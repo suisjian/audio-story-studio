@@ -34,7 +34,8 @@ class TranslationCompareTests(unittest.TestCase):
         translated = [{'text': '你好'}, {'text': '再见'}]
         direct = [{'text': '您好'}, {'text': '再见'}]
         out = build_translation_compare(cues, translated, direct, translated_provider='DeepSeek',
-                                        direct_model='海南鸡 v2', threshold=0.6)
+                                        direct_model='海南鸡 v2', original_engine='whisper',
+                                        original_label='Whisper large-v3', threshold=0.6)
         self.assertEqual(out['stats']['total'], 2)
         self.assertEqual(out['stats']['low_similarity'], 1)
         self.assertTrue(out['items'][0]['different'])
@@ -43,6 +44,8 @@ class TranslationCompareTests(unittest.TestCase):
         self.assertEqual(out['items'][0]['original'], 'こんにちは')
         self.assertEqual(out['direct_model'], '海南鸡 v2')
         self.assertEqual(out['translated_provider'], 'DeepSeek')
+        self.assertEqual(out['original_engine'], 'whisper')
+        self.assertEqual(out['original_label'], 'Whisper large-v3')
 
     def test_build_translation_compare_handles_empty_and_threshold(self):
         cues = [{'start': 0, 'end': 1, 'text': 'a'}, {'start': 1, 'end': 2, 'text': 'b'}]

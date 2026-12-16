@@ -362,20 +362,26 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .tier-editor td:last-child input { min-width: 110px; }
 
 
-/* 字幕校对：翻译层对比（原文 / 翻译字幕 / 海南鸡 v2 直译） */
-.compare-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin: 8px 0 6px; }
-.compare-filter { margin-left: auto; font-weight: 600; }
-.compare-list { display: flex; flex-direction: column; gap: 8px; max-height: 680px; overflow: auto; padding-right: 4px; }
-.compare-card { border: 1px solid #e2dccb; border-radius: 10px; padding: 8px 10px; background: #fbfaf5; }
-.compare-card.diff { border-color: #e0b98c; background: #fff8ec; }
-.compare-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 5px; font-size: 12px; }
-.compare-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-.compare-cell { min-width: 0; border-left: 2px solid #d8e7db; padding-left: 7px; }
-.compare-cell.chickenrice { border-left-color: #d7a95a; }
-.compare-label { font-size: 11px; font-weight: 700; color: #6b6250; margin-bottom: 2px; }
-.compare-text { font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
-@media (max-width: 1050px) { .compare-grid { grid-template-columns: 1fr; } }
-
+/* 字幕校对：双方各一组“上面原文卡片 / 下面翻译卡片” */
+.proof-toolbar { font-size: 12px; margin: 8px 0 6px; color: #5a5546; }
+.proof-list { display: flex; flex-direction: column; gap: 10px; max-height: 720px; overflow: auto; padding-right: 4px; }
+.proof-card { border: 1px solid #e2dccb; border-radius: 12px; padding: 9px 11px; background: #fbfaf5; }
+.proof-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 12px; }
+.proof-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+.proof-side { min-width: 0; border: 1px solid #e6e0d2; border-radius: 10px; padding: 8px; background: #fffdf8; display: flex; flex-direction: column; gap: 6px; }
+.proof-side.asr { border-top: 3px solid #6b9c82; }
+.proof-side.chickenrice { border-top: 3px solid #d7a95a; }
+.proof-side-title { font-size: 12px; font-weight: 700; color: #3d382c; }
+.proof-block { border-radius: 8px; padding: 6px 9px; min-width: 0; }
+.proof-block.original { background: #f4f1e8; border: 1px solid #e7e1d2; }
+.proof-block.translated { background: #eef6f0; border: 1px solid #cfe3d5; }
+.proof-side.chickenrice .proof-block.translated { background: #fff6e6; border-color: #ecd4ab; }
+.proof-block.placeholder { background: #f7f3ea; border: 1px dashed #d8c9af; color: #8a6a3a; }
+.proof-block.placeholder .proof-text { font-style: italic; }
+.proof-label { font-size: 11px; font-weight: 700; color: #6b6250; margin-bottom: 3px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.proof-provider { font-weight: 500; color: #7d7666; }
+.proof-text { font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+@media (max-width: 900px) { .proof-sides { grid-template-columns: 1fr; } }
 
 /* 动态显卡检测 + 所选模型是否适合本机显存 */
 .vram-hint { margin: 10px 0 6px; padding: 10px 12px; border: 1px solid #e2dccb; border-radius: 10px; background: #fbfaf5; font-size: 12px; line-height: 1.65; }

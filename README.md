@@ -85,7 +85,10 @@
 ### 设置按 ASR / 翻译 / 总结 大类重排 + 海南鸡 v2（ASR/翻译）+ faster-whisper + 手动开始
 
 - 设置弹窗现在按大类组织：**① ASR**（源语言、ASR 次数、主 ASR、校验 ASR、运行设备、faster-whisper 精度、动态显卡检测与模型是否适合本机显存的判断）；**② 翻译**（DeepSeek 官方/中转 API、第三方中转 API、本地小模型、海南鸡 v2 本地直译、不翻译；以及“字幕校对”对比开关）；**③ 总结**（独立选择 API，不和翻译绑定）。
-- **字幕校对（翻译层对比）**：开启 `chickenrice_compare`（默认开）后，文本翻译（deepseek/custom/local）完成后再用海南鸡 v2 直译一遍音频，生成 `translation_compare.json`，并在组详情的“字幕校对 · 原文 / 翻译字幕 / 海南鸡 v2 直译”三栏逐句对照。原文栏仍保留 ASR 原文字幕，翻译栏为 LLM 译文，海南鸡栏标注“**此模型不生成原文**”。逐句显示相似度（默认 <0.5 标为低相似度，阈值 `translation_compare_threshold`），可勾“只看低相似度差异”。原 `original.srt` / `translated.srt` / `bilingual.srt` 照旧保留。
+- **字幕校对（翻译层对比 · 两方原文/翻译卡片）**：开启 `chickenrice_compare`（默认开）后，文本翻译（deepseek/custom/local）完成后再用海南鸡 v2 直译一遍音频，生成 `translation_compare.json`；组详情的“字幕校对 · 原文 / 翻译卡片”把两方并排展示，每一方都是**上面原文卡片、下面翻译卡片**：
+  - **左侧 ASR 方**（如 Whisper large-v3）：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = 文本翻译 provider 的中文译文（`original_label` / `translated_provider` 标在标题/标签上）。
+  - **右侧 海南鸡 v2 直译方**：**此模型不生成原文**，原文卡片保留为提示“此模型不生成原文（仅输出中文直译）”；翻译卡片 = 它直接输出的中文。
+  - **不再自动标“低相似度/校对错误”红标**，也去掉了“只看低相似度差异”过滤；两边原文与译文并排供人工校对。`translation_compare.json` 里仍保留 `similarity`/`different` 计算结果（供兼容/调试）。`original.srt` / `translated.srt` / `bilingual.srt` 照旧保留。
 - 已移除「自定义 ASR 显存档位」、单独的模型路径输入框、**Qwen3 显存批大小输入框**以及静态的每模型“推荐显存”清单：现在固定使用软件根目录的 `models` 文件夹（设置 → 高级里有“ASR 模型文件夹”只读路径 + **「打开 models 文件夹」按钮**，点击直接在系统资源管理器打开；不再提供路径输入框），Whisper .pt、Qwen3-ASR / ForcedAligner、CT2 模型全部自动识别；ASR 下拉里只显示模型名称（不再逐个标“显存需求约 X GB”），显存适配改由**动态显卡检测 + 所选模型判断**在提示条里给出（不再分轻/中/重档，也没有档位定制）。
 - 新增 **faster-whisper / CTranslate2 ASR 后端**：`models/` 中带 `config.json + model.bin` 的目录自动识别为 CT2 模型（id 前缀 `fw__`）。`whisper-large-v2-translate-zh-v0.2-st-ct2` 被识别为 `task=translate` 的 **海南鸡 v2 · 日→中直译 (CT2)**，会出现在主/校验 ASR 下拉里。⚠ 它输出中文，不是日文原文：做校验 ASR 会与日文大量冲突，建议当单 ASR 或“翻译方式 → 海南鸡 v2”使用。
 - 新增 `faster_whisper_compute_type`（auto / float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8）：同一个 CT2 模型可以用精度档省显存/换速度。
@@ -387,7 +390,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - asr_device：auto（默认）/ cuda / cpu，统一控制 Qwen3、openai-whisper、faster-whisper 的本地运行设备。
 - faster_whisper_compute_type：auto（默认）/ float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8，faster-whisper CT2 模型的精度档。
 - chickenrice_model_id：海南鸡 v2 本地直译模型（留空=第一个已发现）
-- chickenrice_compare（默认 true）：翻译层“字幕校对”对比开关；translation_compare_threshold（默认 0.5）为低相似度阈值。
+- chickenrice_compare（默认 true）：翻译层“字幕校对”对比开关；translation_compare_threshold（默认 0.5）为数据层的相似度参考阈值（仍写入 `translation_compare.json`，但新版界面不再据此标红或过滤）。
 - asr_tier_* / asr_model_tier_labels / asr_model_vram_overrides 是旧版档位字段：UI 已移除（不再使用/显示），保留仅为兼容旧 settings.json。
 - ASR 设备：选 cuda 但 CUDA 不可用、或显存 OOM 时会明确报错（提示关闭占显存程序/换更小的模型/查看设置页动态显存提示）；选 auto 时自动用 CUDA，没有才用 CPU。Qwen3 批大小固定默认 4，不再提供界面调整。
 - deepseek_model（默认 deepseek-v4-flash）、deepseek_base_url、deepseek_api_key。

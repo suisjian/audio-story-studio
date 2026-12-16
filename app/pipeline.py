@@ -636,16 +636,27 @@ def _process_batch(bid: str) -> None:
                         batch, 'chickenrice_compare', gi - 1, len(groups),
                         f'字幕校对 · 海南鸡 v2 直译对比 {gi}/{len(groups)}'),
                     log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
+                orig_engine = ''
+                try:
+                    cdata = json.loads((gd / 'consensus.json').read_text(encoding='utf-8'))
+                    orig_engine = str(cdata.get('primary_engine') or '')
+                except Exception:
+                    orig_engine = ''
+                orig_label = ''
+                if orig_engine:
+                    _spec = asr_models.get_model(orig_engine, settings) or {}
+                    orig_label = str(_spec.get('label') or orig_engine)
                 cmp_payload = chickenrice_translate.build_translation_compare(
                     orig_cues, tr_items, direct,
                     translated_provider=provider_label(trans_provider),
+                    original_engine=orig_engine, original_label=orig_label,
                     direct_model=str(cr_compare_model.get('label') or cr_compare_model.get('id') or ''),
                     threshold=cmp_threshold)
                 chickenrice_translate.save_translation_compare(gd, cmp_payload)
                 g.setdefault('stages', {})['chickenrice_compare'] = 'done'
                 store.save(batch)
                 st = cmp_payload.get('stats', {})
-                store.log(bid, f'{g["id"]}: 海南鸡 v2 直译对比完成（低相似度 {st.get("low_similarity", 0)}/{st.get("total", 0)} 条）')
+                store.log(bid, f'{g["id"]}: 字幕校对卡片已生成（{st.get("total", 0)} 条；原文+翻译 / 海南鸡 v2 直译）')
             except Exception as e:
                 store.log(bid, f'{g["id"]}: 海南鸡 v2 直译对比失败（不影响翻译结果）: {e}')
                 store.save(batch)
