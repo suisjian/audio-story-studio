@@ -1013,40 +1013,21 @@
   }
 
   function updateVramHint() {
-    var box = byId('asrVramHint');
+    var box = byId('asrVramGuide');
     if (!box) return;
     var s = state.settings || {};
     var models = s.asr_models || [];
-    var map = {};
-    models.forEach(function (m) { map[m.id] = m; });
-    var ids = [byId('setPrimary').value, byId('setSecondary').value].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
-    var savedBs = Number(s.qwen_batch_size) || 4;
-    var bs = Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || savedBs));
-    var vals = ids.map(function (id) {
-      var mi = map[id];
-      if (!mi || mi.vram_mb == null) return null;
-      var v = Number(mi.vram_mb);
-      if (mi.backend === 'qwen3') v += (bs - savedBs) * 160;
-      return v;
-    }).filter(function (x) { return x != null; });
-    var peak = vals.length ? Math.max.apply(null, vals) : null;
-    var gpu = s.asr_preflight && s.asr_preflight.gpu;
-    var h = '';
-    if (gpu) {
-      h += '显卡：<b>' + esc(gpu.name) + '</b> · 总 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB';
-      if (peak != null) h += '；所选模型显存需求约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（按模型大小估算，两个模型先后运行不会同时占满）。';
-      var devMode = byId('setAsrDevice').value || 'auto';
-      h += ' 设备：' + (devMode === 'auto' ? '自动（有 CUDA 用显存，否则 CPU）' : (devMode === 'cuda' ? 'CUDA 显存（无 CUDA/显存不足会报错）' : 'CPU（人工指定，慢）')) + '。';
-      var warns = [];
-      if (peak != null && gpu.total_mb && peak > gpu.total_mb * 0.9) warns.push('所选模型显存需求超过本机显存的 90%，可能显存不足（OOM）；可换更小的模型。');
-      if (peak != null && peak > gpu.free_mb - 512) warns.push('当前空闲显存小于“显存需求 + 512 MB”，请先关闭占显存程序，或降低 Qwen3 批大小 / 换更小的模型。');
-      if (warns.length) h += '<div class="vram-warn">⚠ ' + esc(warns.join(' ')) + '</div>';
-    } else {
-      h = '未检测到 NVIDIA 显卡 / nvidia-smi：“自动”设备模式会用 CPU（很慢）；显式选 CUDA 会报错。';
+    if (!models.length) {
+      box.innerHTML = '<div class="hint">还没有识别到模型。把模型放进“ASR 模型文件夹”后点“重新识别模型”。</div>';
+      return;
     }
-    if (byId('setAsrDevice').value === 'cpu') {
-      h += '<div class="vram-warn">⚠ 你选择了 CPU：本地 ASR 会使用系统内存（很慢），这是明确的选择。</div>';
-    }
+    var h = '<div class="vram-guide-title">模型显存需求参考 <span class="muted small">（按模型文件大小估算；实际占用会因精度档、音频长度和显卡略有浮动）</span></div><ul class="vram-guide-list">';
+    models.forEach(function (m) {
+      var need = (m.vram_mb != null) ? ('约 <b>' + (Number(m.vram_mb) / 1024).toFixed(1) + ' GB</b>') : '未知';
+      h += '<li><span class="vram-model-name">' + esc(m.label || m.id) + '</span><span class="vram-model-need">' + need + '</span></li>';
+    });
+    h += '</ul>';
+    h += '<div class="hint">一般经验：Whisper 模型越大越吃显存（tiny/base &lt; small &lt; medium &lt; large）；Qwen3-ASR 1.7B 通常需要 8GB 左右；CT2 / faster-whisper 的 int8 精度档更省显存。建议本机可用显存比所选模型的数值多留 1–2GB；主 ASR 和校验 ASR 是先后加载的，不会同时占满。</div>';
     box.innerHTML = h;
   }
 
@@ -1106,7 +1087,6 @@
     var mdh = byId('asrModelsDirHint'); if (mdh) mdh.textContent = '当前自动识别文件夹：' + (s.asr_models_dir || '(软件 models 文件夹)');
     byId('setAsrDevice').value = s.asr_device || 'auto';
     byId('setFwCompute').value = s.faster_whisper_compute_type || 'auto';
-    byId('setQwenBatch').value = String(s.qwen_batch_size || 4);
     byId('setFfmpeg').value = s.ffmpeg_path || '';
     byId('setFfprobe').value = s.ffprobe_path || '';
     byId('setApiKey').value = '';
@@ -1162,7 +1142,6 @@
       custom_models_dir: byId('setModelsDir').value.trim(),
       asr_device: byId('setAsrDevice').value,
       faster_whisper_compute_type: byId('setFwCompute').value,
-      qwen_batch_size: Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || 4)),
       chickenrice_model_id: byId('setChickenriceModel').value || '',
       chickenrice_compare: !!byId('setChickenriceCompare').checked,
       ffmpeg_path: byId('setFfmpeg').value.trim(),
@@ -1347,7 +1326,6 @@
       updateVramHint();
     });
     byId('setSecondary').addEventListener('change', updateVramHint);
-    byId('setQwenBatch').addEventListener('input', updateVramHint);
     byId('setAsrDevice').addEventListener('change', updateVramHint);
     byId('setFwCompute').addEventListener('change', updateVramHint);
     byId('btnRefreshModels').addEventListener('click', refreshModelsOnly);

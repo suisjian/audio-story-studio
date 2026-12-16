@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import asr_models, chickenrice_translate, config, vram
+from . import asr_models, chickenrice_translate, config
 from . import consensus as consensus_mod
 from . import dedupe
 from .audio_analysis import analyze_channels, prepare_wav
@@ -296,18 +296,6 @@ def _process_batch(bid: str) -> None:
     compare = bool(opts.get('asr_compare')) and asr_count == 2 and secondary is not None
     opts['asr_compare'] = compare
     engines = [primary] + ([secondary] if asr_count == 2 and secondary else [])
-    try:
-        pf = vram.preflight(settings, engines)
-        for w in pf.get('warnings') or []:
-            store.log(bid, '显存提示: ' + w)
-        for n in pf.get('notes') or []:
-            store.log(bid, '显存说明: ' + n)
-        if pf.get('warnings'):
-            batch['notice'] = '显存提醒：' + '；'.join(pf['warnings'])
-        batch['vram_check'] = {'gpu': pf.get('gpu'), 'peak_estimate_mb': pf.get('peak_estimate_mb'),
-                               'warnings': pf.get('warnings') or []}
-    except Exception as e:
-        store.log(bid, '显存预检失败: ' + str(e))
     trans_provider = opts.get('translation_provider') or 'deepseek'
     do_summary = bool(opts.get('do_summary', True))
     sum_setting = opts.get('summary_provider') or 'inherit'

@@ -375,3 +375,13 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .compare-label { font-size: 11px; font-weight: 700; color: #6b6250; margin-bottom: 2px; }
 .compare-text { font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 1050px) { .compare-grid { grid-template-columns: 1fr; } }
+
+
+/* 模型显存需求参考（静态提示，不再实时检测显卡） */
+.vram-guide { margin: 10px 0 6px; padding: 10px 12px; border: 1px solid #e2dccb; border-radius: 10px; background: #fbfaf5; }
+.vram-guide-title { font-size: 13px; font-weight: 700; color: #2f4a3a; margin-bottom: 6px; }
+.vram-guide-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 14px; }
+.vram-guide-list li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; padding: 4px 0; border-bottom: 1px dashed #e7e1d2; font-size: 12px; }
+.vram-model-name { color: #3d382c; }
+.vram-model-need { white-space: nowrap; color: #5a4a2a; }
+.vram-model-need b { color: #a3541f; }

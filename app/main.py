@@ -60,7 +60,6 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
         m['vram_mb'] = vram.estimate_model_vram(m['id'], s)
     out['asr_models'] = models
     out['asr_models_dir'] = str(asr_models.models_dir(s))
-    out['asr_preflight'] = vram.preflight(s)
     out['chickenrice_models'] = [{'id': m['id'], 'label': m.get('label') or m['id'], 'path': m.get('path')}
                                   for m in asr_models.chickenrice_models(s)]
     return out
