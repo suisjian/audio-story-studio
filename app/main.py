@@ -56,9 +56,12 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     out = config.public_settings(s)
     models = asr_models.discover_models(s)
     for m in models:
-        m['vram_mb'] = vram.estimate_model_vram(m['id'], s)
+        m['vram_auto_mb'] = vram.estimate_model_vram(m['id'], s)
+        m['vram_mb'] = vram.effective_vram_mb(m['id'], s)
+        m['vram_tier'] = vram.tier_label_for(m['id'], m['vram_mb'], s)
     out['asr_models'] = models
     out['asr_models_dir'] = str(asr_models.models_dir(s))
+    out['asr_tier_rules'] = vram.tier_rules(s)
     out['asr_preflight'] = vram.preflight(s)
     return out
 

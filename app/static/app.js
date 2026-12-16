@@ -954,7 +954,8 @@
     if (!models.length) models = [{id: 'qwen3', label: 'Qwen3-ASR 1.7B'}, {id: 'whisper', label: 'Whisper large-v3'}];
     function opt(m) {
       var mb = Number(m.vram_mb);
-      var extra = (m.vram_mb != null) ? (' · 约 ' + (mb / 1024).toFixed(1) + ' GB 显存 · ' + (mb <= 4500 ? '轻档' : (mb <= 8000 ? '中档' : '重档'))) : '';
+      var tier = m.vram_tier ? (' · ' + m.vram_tier) : '';
+      var extra = (m.vram_mb != null) ? (' · 约 ' + (mb / 1024).toFixed(1) + ' GB 显存' + tier) : tier;
       return '<option value="' + esc(m.id) + '">' + esc((m.label || m.id) + extra + (m.custom ? '（自定义）' : '')) + '</option>';
     }
     var ph = byId('setPrimary'), sh = byId('setSecondary');
@@ -978,6 +979,55 @@
     else hint.textContent = '把 Whisper .pt 或 Qwen3-ASR 模型目录放进 models 文件夹后点“刷新自定义模型”。';
   }
 
+  function _numOr(v, fb) { var n = Number(v); return isFinite(n) ? n : fb; }
+
+  function tierRulesFromInputs() {
+    var s = state.settings || {};
+    var light = _numOr(byId('setTierLight').value, _numOr(s.asr_tier_light_mb, 4500) / 1024);
+    var medium = _numOr(byId('setTierMedium').value, _numOr(s.asr_tier_medium_mb, 8000) / 1024);
+    if (!(light > 0)) light = 4.5;
+    if (!(medium > 0)) medium = 8;
+    if (medium < light) medium = light;
+    var pct = Math.max(1, Math.min(100, _numOr(byId('setVramWarn').value, _numOr(s.asr_vram_warn_percent, 90))));
+    var reserve = Math.max(0, _numOr(byId('setVramReserve').value, _numOr(s.asr_vram_reserve_mb, 512)));
+    return {light_mb: light * 1024, medium_mb: medium * 1024, warn_percent: pct, reserve_mb: reserve};
+  }
+
+  function tierEditorOverrides() {
+    var out = {};
+    var el = byId('asrTierEditor');
+    if (!el) return out;
+    Array.prototype.forEach.call(el.querySelectorAll('tr[data-tier-id]'), function (tr) {
+      var inp = tr.querySelector('.tier-vram');
+      var n = Number(inp && inp.value);
+      if (isFinite(n) && n > 0) out[tr.dataset.tierId] = n;
+    });
+    return out;
+  }
+
+  function renderTierEditor(s) {
+    var el = byId('asrTierEditor');
+    if (!el) return;
+    var models = (s && s.asr_models) || [];
+    var ov = (s && s.asr_model_vram_overrides) || {};
+    var labels = (s && s.asr_model_tier_labels) || {};
+    var html = '<table><thead><tr><th>模型</th><th>自动估算</th><th>自定显存（MB）</th><th>自定档位名</th></tr></thead><tbody>';
+    models.forEach(function (m) {
+      var auto = (m.vram_auto_mb != null ? m.vram_auto_mb : m.vram_mb);
+      var autoText = (auto != null) ? ((Number(auto) / 1024).toFixed(1) + ' GB') : '—';
+      var ovVal = (ov[m.id] != null) ? String(ov[m.id]) : '';
+      var labVal = labels[m.id] || '';
+      html += '<tr data-tier-id="' + esc(m.id) + '">' +
+        '<td>' + esc(m.label || m.id) + '</td>' +
+        '<td>' + esc(autoText) + '</td>' +
+        '<td><input class="tier-vram" type="number" min="1" step="64" placeholder="' + esc(auto != null ? String(Math.round(Number(auto))) : '') + '" value="' + esc(ovVal) + '"></td>' +
+        '<td><input class="tier-label" type="text" placeholder="' + esc(m.vram_tier || '') + '" value="' + esc(labVal) + '"></td>' +
+        '</tr>';
+    });
+    html += '</tbody></table>';
+    el.innerHTML = html;
+  }
+
   function updateVramHint() {
     var box = byId('asrVramHint');
     if (!box) return;
@@ -988,23 +1038,27 @@
     var ids = [byId('setPrimary').value, byId('setSecondary').value].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
     var savedBs = Number(s.qwen_batch_size) || 4;
     var bs = Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || savedBs));
+    var overrides = tierEditorOverrides();
     var vals = ids.map(function (id) {
       var mi = map[id];
-      if (!mi || mi.vram_mb == null) return null;
+      if (!mi) return null;
+      if (overrides[id] != null) return Number(overrides[id]);
+      if (mi.vram_mb == null) return null;
       var v = Number(mi.vram_mb);
       if (mi.backend === 'qwen3') v += (bs - savedBs) * 160;
       return v;
     }).filter(function (x) { return x != null; });
     var peak = vals.length ? Math.max.apply(null, vals) : null;
     var gpu = s.asr_preflight && s.asr_preflight.gpu;
+    var rules = tierRulesFromInputs();
     var h = '';
     if (gpu) {
       h += '显存：<b>' + esc(gpu.name) + '</b> · 总 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB';
       if (peak != null) h += '；当前所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（先后加载，不会同时占满）。';
       h += ' ASR 只加载到显存；显存不足会直接报错，不再静默改跑系统内存/CPU。';
       var warns = [];
-      if (peak != null && gpu.total_mb && peak > gpu.total_mb * 0.9) warns.push('所选模型估算已超过本机显存的 90%（超出档位），可能 OOM；请改用轻档模型。');
-      if (peak != null && peak > gpu.free_mb - 512) warns.push('当前空闲显存小于预估峰值，请先关闭占显存程序或降低 qwen_batch_size。');
+      if (peak != null && gpu.total_mb && peak > gpu.total_mb * rules.warn_percent / 100) warns.push('所选模型估算超过本机显存的 ' + rules.warn_percent + '%（自定义告警阈值），可能 OOM；请改用轻档模型或调整档位。');
+      if (peak != null && peak > gpu.free_mb - rules.reserve_mb) warns.push('当前空闲显存小于“预估峰值 + 自定义预留 ' + rules.reserve_mb + ' MB”，请先关闭占显存程序或降低 qwen_batch_size。');
       if (warns.length) h += '<div class="vram-warn">⚠ ' + esc(warns.join(' ')) + '</div>';
     } else {
       h = '未检测到 NVIDIA 显卡 / nvidia-smi；ASR 不会静默跑内存，将直接报错。你可在高级设置里明确选 CPU（很慢）。';
@@ -1025,6 +1079,7 @@
       var ids = (s.asr_models || []).map(function (m) { return m.id; });
       byId('setPrimary').value = ids.indexOf(p) >= 0 ? p : (s.primary_engine || ids[0] || 'qwen3');
       byId('setSecondary').value = (q === '' || ids.indexOf(q) >= 0) ? q : (s.secondary_engine || '');
+      renderTierEditor(s);
       updateAsrModelHint(s);
       updateVramHint();
       toast('已刷新模型列表');
@@ -1047,6 +1102,10 @@
     byId('setQwenDevice').value = s.qwen_device || 'cuda';
     byId('setWhisperDevice').value = s.whisper_device || 'cuda';
     byId('setQwenBatch').value = String(s.qwen_batch_size || 4);
+    byId('setTierLight').value = String(+(_numOr(s.asr_tier_light_mb, 4500) / 1024).toFixed(2));
+    byId('setTierMedium').value = String(+(_numOr(s.asr_tier_medium_mb, 8000) / 1024).toFixed(2));
+    byId('setVramWarn').value = String(_numOr(s.asr_vram_warn_percent, 90));
+    byId('setVramReserve').value = String(_numOr(s.asr_vram_reserve_mb, 512));
     byId('setFfmpeg').value = s.ffmpeg_path || '';
     byId('setFfprobe').value = s.ffprobe_path || '';
     byId('setApiKey').value = '';
@@ -1061,6 +1120,7 @@
     byId('setLocalKey').value = '';
     byId('localKeyHint').textContent = s.local_llm_api_key_set ? ('已设置 · ' + s.local_llm_api_key_hint) : '未设置';
     byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
+    renderTierEditor(s);
     updateAsrModelHint(s);
     updateVramHint();
   }
@@ -1083,6 +1143,22 @@
     var sec = secSel || (prim === 'qwen3' ? 'whisper' : 'qwen3');
     var engines = [prim];
     if (engines.indexOf(sec) < 0) engines.push(sec);
+    var tierLightGb = Number(byId('setTierLight').value);
+    var tierMediumGb = Number(byId('setTierMedium').value);
+    if (!(tierLightGb > 0) || !(tierMediumGb > 0)) { toast('档位上限需为大于 0 的数字。'); return; }
+    if (tierMediumGb < tierLightGb) { toast('中档上限需大于或等于轻档上限。'); return; }
+    var vramWarnPct = Math.max(1, Math.min(100, Number(byId('setVramWarn').value) || 90));
+    var vramReserveMb = Math.max(0, Number(byId('setVramReserve').value) || 0);
+    var ov = {}, tl = {};
+    Array.prototype.forEach.call(byId('asrTierEditor').querySelectorAll('tr[data-tier-id]'), function (tr) {
+      var id = tr.dataset.tierId;
+      var vin = tr.querySelector('.tier-vram');
+      var ltin = tr.querySelector('.tier-label');
+      var n = Number(vin && vin.value);
+      if (isFinite(n) && n > 0) ov[id] = Math.round(n);
+      var lab = (ltin && ltin.value || '').trim();
+      if (lab) tl[id] = lab;
+    });
     var payload = {
       deepseek_model: byId('setModel').value.trim(),
       deepseek_base_url: byId('setBaseUrl').value.trim(),
@@ -1099,6 +1175,12 @@
       qwen_device: byId('setQwenDevice').value,
       whisper_device: byId('setWhisperDevice').value,
       qwen_batch_size: Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || 4)),
+      asr_tier_light_mb: Math.round(tierLightGb * 1024),
+      asr_tier_medium_mb: Math.round(tierMediumGb * 1024),
+      asr_vram_warn_percent: vramWarnPct,
+      asr_vram_reserve_mb: vramReserveMb,
+      asr_model_vram_overrides: ov,
+      asr_model_tier_labels: tl,
       ffmpeg_path: byId('setFfmpeg').value.trim(),
       ffprobe_path: byId('setFfprobe').value.trim(),
       asr_count: Number(byId('setAsrCount').value) === 1 ? 1 : 2,
@@ -1258,6 +1340,8 @@
     byId('setQwenBatch').addEventListener('input', updateVramHint);
     byId('setQwenDevice').addEventListener('change', updateVramHint);
     byId('setWhisperDevice').addEventListener('change', updateVramHint);
+    ['setTierLight', 'setTierMedium', 'setVramWarn', 'setVramReserve'].forEach(function (id) { byId(id).addEventListener('input', updateVramHint); });
+    byId('asrTierEditor').addEventListener('input', updateVramHint);
     byId('btnRefreshModels').addEventListener('click', refreshModelsOnly);
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);

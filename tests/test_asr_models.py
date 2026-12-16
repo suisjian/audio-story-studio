@@ -1,8 +1,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from app import asr_models
+from app import asr_models, vram
 from app.asr_runner import worker_config
 from app.config import DEFAULT_SETTINGS
 from app.consensus import units_for_engine
@@ -67,6 +68,30 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertEqual(qc['qwen_batch_size'], 3)
             wc = worker_config(w['id'], s)
             self.assertEqual(wc['whisper_model_path'], w['path'])
+
+    def test_custom_tier_rules_overrides_and_gpu_adaptation(self):
+        s = dict(DEFAULT_SETTINGS)
+        s.update({
+            'asr_tier_light_mb': 1024, 'asr_tier_medium_mb': 2048,
+            'asr_vram_warn_percent': 50, 'asr_vram_reserve_mb': 100,
+            'asr_model_vram_overrides': {'qwen3': 5000},
+            'asr_model_tier_labels': {'qwen3': '超重档'},
+        })
+        self.assertEqual(vram.tier_for(1024, s), '轻档')
+        self.assertEqual(vram.tier_for(1500, s), '中档')
+        self.assertEqual(vram.tier_for(2049, s), '重档')
+        self.assertEqual(vram.effective_vram_mb('qwen3', s), 5000)
+        self.assertEqual(vram.tier_label_for('qwen3', 5000, s), '超重档')
+        small = {'name': 'Test GPU 8GB', 'total_mb': 8192, 'used_mb': 0, 'free_mb': 8192}
+        big = {'name': 'Test GPU 24GB', 'total_mb': 24576, 'used_mb': 0, 'free_mb': 24576}
+        with patch('app.vram.gpu_info', return_value=small):
+            p_small = vram.preflight(s, ['qwen3'])
+        with patch('app.vram.gpu_info', return_value=big):
+            p_big = vram.preflight(s, ['qwen3'])
+        self.assertTrue(p_small['warnings'])
+        self.assertFalse(p_big['warnings'])
+        self.assertEqual(p_small['models'][0]['tier'], '超重档')
+        self.assertEqual(p_small['tier_rules']['warn_percent'], 50)
 
     def test_vram_estimate_uses_real_model_size(self):
         with tempfile.TemporaryDirectory() as d:

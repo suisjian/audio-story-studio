@@ -88,23 +88,63 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
     return None
 
 
-def _tier(mb: int | None) -> str:
+def _fnum(v: Any, default: float) -> float:
+    try:
+        return float(v)
+    except Exception:
+        return float(default)
+
+
+def tier_rules(settings: dict[str, Any] | None = None) -> dict[str, float]:
+    """User-configurable tier cutoffs and warning margins (all sized in MiB / %)."""
+    s = settings or {}
+    light = max(1.0, _fnum(s.get('asr_tier_light_mb'), 4500))
+    medium = max(light, _fnum(s.get('asr_tier_medium_mb'), 8000))
+    warn = max(1.0, min(100.0, _fnum(s.get('asr_vram_warn_percent'), 90)))
+    reserve = max(0.0, _fnum(s.get('asr_vram_reserve_mb'), 512))
+    return {'light_mb': light, 'medium_mb': medium, 'warn_percent': warn, 'reserve_mb': reserve}
+
+
+def tier_for(mb: int | float | None, settings: dict[str, Any] | None = None) -> str:
     if mb is None:
         return '未知'
-    if mb <= 4500:
-        return '轻'
-    if mb <= 8000:
-        return '中'
-    return '重'
+    r = tier_rules(settings)
+    if float(mb) <= r['light_mb']:
+        return '轻档'
+    if float(mb) <= r['medium_mb']:
+        return '中档'
+    return '重档'
+
+
+def effective_vram_mb(engine: str, settings: dict[str, Any]) -> int | None:
+    """A user VRAM override wins; otherwise use the file-size based estimate."""
+    overrides = settings.get('asr_model_vram_overrides') or {}
+    if isinstance(overrides, dict):
+        try:
+            v = float(overrides.get(engine))
+            if v > 0:
+                return int(round(v))
+        except Exception:
+            pass
+    return estimate_model_vram(engine, settings)
+
+
+def tier_label_for(engine: str, mb: int | float | None, settings: dict[str, Any]) -> str:
+    labels = settings.get('asr_model_tier_labels') or {}
+    if isinstance(labels, dict):
+        custom = str(labels.get(engine) or '').strip()
+        if custom:
+            return custom
+    return tier_for(mb, settings)
 
 
 def preflight(settings: dict[str, Any], engines: list[str] | None = None) -> dict[str, Any]:
     """Return GPU snapshot, per-model estimates and human-readable warnings."""
-    from . import config
     if engines is None:
         ids = asr_models.engine_ids(settings)
         engines = [e for e in (settings.get('asr_engines') or []) if e in ids]
     gpu = gpu_info()
+    rules = tier_rules(settings)
     models: list[dict[str, Any]] = []
     seen = set()
     for e in engines:
@@ -112,9 +152,16 @@ def preflight(settings: dict[str, Any], engines: list[str] | None = None) -> dic
             continue
         seen.add(e)
         m = asr_models.get_model(e, settings) or {}
-        est = estimate_model_vram(e, settings)
+        auto_est = estimate_model_vram(e, settings)
+        est = effective_vram_mb(e, settings)
         models.append({'engine': e, 'label': m.get('label') or e,
-                       'backend': m.get('backend') or '', 'estimate_mb': est, 'tier': _tier(est)})
+                       'backend': m.get('backend') or '', 'estimate_mb': est,
+                       'auto_estimate_mb': auto_est,
+                       'tier': tier_label_for(e, est, settings),
+                       'custom_vram': bool(isinstance(settings.get('asr_model_vram_overrides'), dict)
+                                           and e in (settings.get('asr_model_vram_overrides') or {})),
+                       'custom_tier': bool(isinstance(settings.get('asr_model_tier_labels'), dict)
+                                           and str((settings.get('asr_model_tier_labels') or {}).get(e) or '').strip())})
     warnings: list[str] = []
     notes: list[str] = []
     estimates = [m['estimate_mb'] for m in models if m.get('estimate_mb') is not None]
@@ -125,21 +172,22 @@ def preflight(settings: dict[str, Any], engines: list[str] | None = None) -> dic
     else:
         total = int(gpu.get('total_mb') or 0)
         free = int(gpu.get('free_mb') or 0)
-        if peak is not None and total and peak > total * 0.9:
+        if peak is not None and total and peak > total * rules['warn_percent'] / 100.0:
             warnings.append(
-                f'所选模型单次预计约 {peak / 1024:.1f} GB 显存，已超过本机显存（{total / 1024:.1f} GB）的 90%；'
-                '可能 OOM。请换用轻档模型或减少单次并行。')
-        if peak is not None and peak > free - 512:
+                f'所选模型单次预计约 {peak / 1024:.1f} GB 显存，超过本机显存（{total / 1024:.1f} GB）的 '
+                f'{rules["warn_percent"]:g}%（告警阈值）；可能 OOM。可换轻档模型或调整自定义档位。')
+        if peak is not None and peak > free - rules['reserve_mb']:
             warnings.append(
                 f'当前显存空闲约 {free / 1024:.1f} GB，所选模型单次预计约 {peak / 1024:.1f} GB。'
-                '请先关掉占用显存的软件，或降低 Qwen3 显存批大小（qwen_batch_size）/ 换轻档模型；'
-                '否则可能显存不足。')
+                f'按预留 {rules["reserve_mb"]:g} MB 判断可能显存不足。请先关掉占显存的软件，'
+                '或降低 Qwen3 显存批大小（qwen_batch_size）/ 换轻档模型。')
         if len(models) > 1:
             notes.append('两种 ASR 是先后分 worker 加载的，不会同时占满显存；每次加载都会与其它显存占用竞争。')
     return {
         'gpu': gpu,
         'models': models,
         'peak_estimate_mb': peak,
+        'tier_rules': rules,
         'warnings': warnings,
         'notes': notes,
         'sequential': True,

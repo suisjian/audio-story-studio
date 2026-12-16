@@ -261,6 +261,19 @@
           <label class="field"><span>ffprobe.exe</span><input id="setFfprobe" type="text"></label>
         </div>
       </details>
+      <details class="advanced" id="tierSettingsBox">
+        <summary>自定义 ASR 显存档位</summary>
+        <div class="two-col">
+          <label class="field"><span>轻档上限（GB）</span><input id="setTierLight" type="number" min="0.1" step="0.1"></label>
+          <label class="field"><span>中档上限（GB）</span><input id="setTierMedium" type="number" min="0.1" step="0.1"></label>
+        </div>
+        <div class="two-col">
+          <label class="field"><span>显存告警阈值（%）</span><input id="setVramWarn" type="number" min="1" max="100" step="1"></label>
+          <label class="field"><span>显存预留（MB）</span><input id="setVramReserve" type="number" min="0" step="64"></label>
+        </div>
+        <p class="muted small">档位按“显存估算”判断：≤轻档上限=轻档，≤中档上限=中档，再高=重档。可逐模型覆盖显存估算（MB）和档位名称（留空=自动估算 / 自动档位）。换一台电脑会自动按新显卡重新读取显存。</p>
+        <div id="asrTierEditor" class="tier-editor"></div>
+      </details>
     </div>
     <div class="modal-foot">
       <span id="settingsStatus" class="muted small"></span>

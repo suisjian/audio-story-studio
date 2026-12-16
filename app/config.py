@@ -29,6 +29,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'custom_models_dir': '',       # empty = <app>/models (auto-discover Whisper .pt + Qwen3-ASR dirs)
     'qwen_device': 'cuda',
     'qwen_batch_size': 4,
+    # Customisable ASR VRAM tiers / warning thresholds
+    'asr_tier_light_mb': 4500,
+    'asr_tier_medium_mb': 8000,
+    'asr_vram_warn_percent': 90,
+    'asr_vram_reserve_mb': 512,
+    'asr_model_vram_overrides': {},   # engine id -> custom VRAM estimate (MiB)
+    'asr_model_tier_labels': {},      # engine id -> custom tier label (e.g. '轻档')
+
     'deepseek_api_key': '',
     'deepseek_base_url': 'https://api.deepseek.com',
     'deepseek_model': 'deepseek-v4-flash',
