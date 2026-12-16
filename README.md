@@ -80,6 +80,7 @@
 ### 拖入单个/多个音频 + 自定义 ASR 模型自动识别 + 显存提示
 
 - 拖拽区现在支持单个音频、多个音频、整个文件夹（网页版走上传，桌面版通过 pywebview WebView2 的 DOM drop 事件拿真实路径，不经过上传）。**桌面版把文件拖到窗口任意位置都可以**（document 级 dragover/drop 允许 + body 级 DOM drop 监听），不只限拖拽区。也可以点“选择音频文件”用系统文件选择器选一个/多个。若拖入后仍无反应，可看 `data/drop_debug.log`（记录是否收到 drop、是否拿到真实路径）。
+- 修复拖入日文/中文文件名无反应：Windows 控制台默认 GBK，`print(paths)` 遇到 `♪` 等字符会抛 UnicodeEncodeError，导致后面的 JS 扫描调用没执行。现在控制台用 `ascii()` 安全输出，诊断日志仍写 UTF-8；已加回归测试。
 - 新增 `POST /api/batches/scan {paths:[...]}`（也可把 `path` 直接指向一个音频文件）：只扫描指定的文件，不会顺带扫描它所在文件夹里的其它音频；每条音频生成一个批次组，支持多个文件来自不同目录。
 - 自定义模型自动发现：`models` 文件夹（或设置里的 `custom_models_dir`，默认空=软件根目录 models；与 data 目录同级）中，`*.pt` 自动识别为 Whisper 模型；含 `config.json` 且 `thinker_config.model_type == qwen3_asr` 的目录自动识别为 Qwen3-ASR 模型（Qwen3-ForcedAligner 会被排除）。
 - 发现的模型会自动出现在“主 ASR / 校验 ASR”下拉里，选项标注“（自定义）”和约需显存；每个模型有稳定的、适合做文件名的 engine id（如 `whisper__large-v3-turbo-1a2b3c`）。设置页的“刷新自定义模型”会重新读取（改目录后先保存再刷新）。
@@ -300,7 +301,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               32 个 unittest
+├─ tests\               33 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B、large-v3.pt，约 9 GB
 ├─ asr_runtime\         gitignore：自带 ASR Python 3.10（python\）、torch/qwen_asr 等（_internal\），约 13 GB
@@ -397,7 +398,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-32 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）。
+33 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常。
 
 已在本机做过端到端验证（data/test_input）：
 

@@ -252,6 +252,17 @@ def _drop_log(msg: Any) -> None:
         pass
 
 
+def _drop_print(*args: Any) -> None:
+    """Console logging must never fail on a GBK console when paths contain Japanese/Chinese."""
+    try:
+        print(*args, flush=True)
+    except Exception:
+        try:
+            print(' '.join(ascii(a) for a in args), flush=True)
+        except Exception:
+            pass
+
+
 def _install_desktop_drop(window: Any) -> None:
     """Use pywebview's WebView2 DOM drop event to get real dropped file paths.
 
@@ -284,7 +295,7 @@ def _install_desktop_drop(window: Any) -> None:
                     _drop_log('drop event files: ' + repr(summary)[:3000])
                     paths = [str(f.get('pywebviewFullPath')) for f in files
                              if isinstance(f, dict) and f.get('pywebviewFullPath')]
-                    print('desktop drop paths:', paths, flush=True)
+                    _drop_print('desktop drop paths:', ascii(paths))
                     if paths:
                         js = 'window.__desktopDropPaths && window.__desktopDropPaths(' + json.dumps(paths, ensure_ascii=False) + ')'
                         window.evaluate_js(js)
@@ -292,7 +303,7 @@ def _install_desktop_drop(window: Any) -> None:
                         window.evaluate_js('window.__desktopDropUnavailable && window.__desktopDropUnavailable()')
                 except Exception as e:
                     _drop_log('drop handler error: ' + repr(e))
-                    print('desktop drop handler error:', repr(e), flush=True)
+                    _drop_print('desktop drop handler error:', ascii(str(e)))
 
             el.events.drop += DOMEventHandler(on_drop, prevent_default=True)
             state['installed'] = True
@@ -300,7 +311,7 @@ def _install_desktop_drop(window: Any) -> None:
             print('desktop drop listener installed (body)', flush=True)
         except Exception as e:
             _drop_log('drop install error: ' + repr(e))
-            print('desktop drop install error:', repr(e), flush=True)
+            _drop_print('desktop drop install error:', ascii(str(e)))
 
     window.events.loaded += on_loaded
 
