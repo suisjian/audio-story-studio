@@ -62,6 +62,61 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'max_upload_mb': 4096,
 }
 
+PATH_SETTING_KEYS = (
+    'asr_python', 'whisper_model_path', 'qwen_asr_dir', 'qwen_aligner_dir',
+    'ffmpeg_path', 'ffprobe_path', 'custom_models_dir',
+)
+
+
+def app_base_dir() -> Path:
+    """The folder containing data/ (exe folder or source project root)."""
+    return Path(DATA_DIR).resolve().parent
+
+
+def resolve_setting_path(value: Any) -> Any:
+    """Resolve a stored relative path against the app folder (portable copy)."""
+    if not isinstance(value, str) or not value.strip():
+        return value
+    try:
+        p = Path(value).expanduser()
+        if not p.is_absolute():
+            p = app_base_dir() / p
+        return str(p)
+    except Exception:
+        return value
+
+
+def _resolve_portable_paths(settings: dict[str, Any]) -> dict[str, Any]:
+    for k in PATH_SETTING_KEYS:
+        if settings.get(k):
+            settings[k] = resolve_setting_path(settings[k])
+    vals = settings.get('asr_bootstrap_paths')
+    if isinstance(vals, list):
+        settings['asr_bootstrap_paths'] = [resolve_setting_path(v) for v in vals]
+    return settings
+
+
+def _portable_setting_value(value: Any) -> Any:
+    """Store paths inside the app folder as relative paths so the folder can move."""
+    if not isinstance(value, str) or not value.strip():
+        return value
+    try:
+        base = app_base_dir().resolve()
+        p = Path(value).expanduser().resolve()
+        return str(p.relative_to(base))
+    except Exception:
+        return value
+
+
+def _portable_path_values(settings: dict[str, Any]) -> None:
+    for k in PATH_SETTING_KEYS:
+        if settings.get(k):
+            settings[k] = _portable_setting_value(settings[k])
+    vals = settings.get('asr_bootstrap_paths')
+    if isinstance(vals, list):
+        settings['asr_bootstrap_paths'] = [_portable_setting_value(v) for v in vals]
+
+
 _lock = threading.RLock()
 
 
@@ -108,13 +163,14 @@ def load_settings() -> dict[str, Any]:
                     data.update(raw)
         except Exception:
             pass
-        return data
+        return _resolve_portable_paths(data)
 
 
 def save_settings(settings: dict[str, Any]) -> None:
     ensure_dirs()
     merged = dict(DEFAULT_SETTINGS)
     merged.update(settings)
+    _portable_path_values(merged)
     with _lock:
         tmp = SETTINGS_FILE.with_suffix('.json.tmp')
         tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding='utf-8')

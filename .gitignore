@@ -19,3 +19,7 @@ Thumbs.db
 /dist/
 
 /AudioStoryStudioDesktop.exe
+
+# self-contained ASR runtime/tools copied locally (large, not committed)
+/asr_runtime/
+/tools/

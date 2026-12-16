@@ -17,12 +17,11 @@
    - 把整个文件夹拖到绿色区域（浏览器会上传到本机 data/uploads）；
    - 点“选择文件夹”；
    - 在“本机文件夹路径”里填路径（例如 I:\某个音声作品），点“扫描并开始”：直接读原文件，不复制。
-4. 设置里已经填好你现有的 DeepSeek Key 和 ASR 环境（来自 pyvideotrans 的安装）。
-   可以在右上角“设置”里修改。
+4. 设置里已经填好 DeepSeek Key 和 ASR 环境。ASR 运行环境、模型与 ffmpeg 已收进本软件目录（`asr_runtime\`、`models\`、`tools\`），不再引用 `D:\pyvideotrans`；整个软件文件夹可一起复制到别的盘/电脑。
 5. 也可以直接双击根目录的 AudioStoryStudio.exe（0.3.0 打包版，见下文“exe 版”）。
 6. 如果不想要浏览器 / 本地端口，用根目录的 **AudioStoryStudioDesktop.exe**（独立窗口桌面版，见下文）。
 
-注意：不要同时用 pyvideotrans GUI / autotool 跑同一批文件——Whisper + Qwen3-ASR 会占满 CUDA 显存。
+注意：不要同时运行其它占用显存的程序——Whisper + Qwen3-ASR 是先后加载的，但仍可能受其它显存占用影响。
 
 ---
 
@@ -43,12 +42,24 @@
 - 它读取 exe 所在目录的 data/settings.json 与 data/batches，所以请把 exe 留在 I:\翻译总结软件\ 根目录（和 data、models 同级），不要单独复制到别处后期待它知道当前设置。
 - 如果 8787 已有同软件在运行，双击 exe 会探测 /api/health 后直接打开已有页面；否则自动选 8787（被其他程序占用时顺延到 8788…）。参数：--port、--host、--no-browser。
 - exe 内包含：Python 运行时、FastAPI/uvicorn 等主程序依赖、app/ 代码与 static 页面、asr_worker.py。
-  不包含 6.2 GB 的 Qwen/Whisper 权重、ASR 用的 Python 环境（当前仍指向 D:\pyvideotrans\env310\python.exe）和 ffmpeg。
-  这些路径通过 data/settings.json 配置，换电脑时需要重新配置；这不是一个完全脱离本机环境的单文件便携包。
+  6.2 GB 的 Qwen/Whisper 权重、ASR 用的 Python 运行环境与 ffmpeg **不在 exe 内**，但已经放在同目录的 `models\`、`asr_runtime\`、`tools\`；它们是自包含文件夹的一部分，不是单文件 portable 包。
+  这些路径已经改为相对软件目录存储（见下一节），所以把整个 `I:\翻译总结软件` 文件夹搬到另一个盘/另一台 Windows 电脑后仍能直接使用（前提是显卡/驱动能跑 CUDA；GPU 显存会自动重读）。
 - 修改后重新打包：改完 app/ 或 static/ 的源码后，双击 build_exe.cmd（等价于 .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean AudioStoryStudio.spec，再复制 dist\AudioStoryStudio.exe 到根目录）。
   首次需要 pyinstaller：uv pip install --python .venv\Scripts\python.exe -r requirements-build.txt。
   打包只是把当前源码做一个快照；源码、data、设置和已有结果都不受影响，所以后续修改不难：改源码 → 重跑 build_exe.cmd 即可。
 - 打包用的入口是 exe_entry.py；生成的可执行文件和 build/dist 过程文件已加入 .gitignore，建议通过 GitHub Releases 分发而不是直接 commit 二进制。
+
+### 自包含 ASR 运行环境（已不再依赖 D:\pyvideotrans）
+
+- 已将原外部 ASR 环境整体搬进软件目录：
+  - `asr_runtime\python\` ← `D:\pyvideotrans\env310`（Python 3.10 embeddable + appcode + site-packages）
+  - `asr_runtime\_internal\` ← `D:\pyvideotrans\win-pyvideotrans-v4.11\_internal`（torch / transformers / qwen_asr 等）
+  - `models\large-v3.pt` ← Whisper 权重；`tools\ffmpeg\` ← ffmpeg / ffprobe
+  - Qwen3-ASR-1.7B / Qwen3-ForcedAligner-0.6B 原本就在 `models\`
+- 设置里的 `asr_python`、`asr_bootstrap_paths`、`whisper_model_path`、`qwen_asr_dir`、`qwen_aligner_dir`、`ffmpeg_path`、`ffprobe_path` 现已指向上述目录，并在 `data/settings.json` 中存为**相对路径**（载入时相对软件根目录解析）；不再含任何 `D:\pyvideotrans` 引用。
+- 为适配中文目录：`asr_runtime\_internal\nagisa\tagger.py` 打了小补丁（先 chdir 到数据目录，再用 ASCII 相对文件名让 DyNet 加载模型），解决带中文路径下 `qwen_asr` 导入失败。
+- 已用新路径实跑：Whisper large-v3 与 Qwen3-ASR 1.7B 都在 `asr_runtime\python\python.exe` 下加载到 `cuda:0`，成功识别 `data/test_input/short20.wav`。
+- 大小：`asr_runtime` 约 13.1 GB（含 appcode 内 junction 展开的重复 models/ffmpeg；属于复制冗余），`models` 约 9 GB，`tools\ffmpeg` 约 0.3 GB；需要整目录复制即可。`asr_runtime/`、`tools/` 已加入 `.gitignore`。
 
 ### Qwen3-ASR 改用 CUDA 显存（0.3.0 后续修复）
 
@@ -289,10 +300,12 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               31 个 unittest
+├─ tests\               32 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
-├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
-├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
+├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B、large-v3.pt，约 9 GB
+├─ asr_runtime\         gitignore：自带 ASR Python 3.10（python\）、torch/qwen_asr 等（_internal\），约 13 GB
+├─ tools\ffmpeg\        gitignore：自带 ffmpeg.exe / ffprobe.exe
+├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1
 ├─ .venv\               gitignore：主程序依赖
 ├─ start.bat / 启动软件.cmd
 ├─ requirements.txt / pyproject.toml / LICENSE / README.md
@@ -309,21 +322,15 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ~~~
 
-ASR 运行环境需要 PyTorch（CUDA）、openai-whisper、qwen-asr。两种做法：
+ASR 运行环境需要 PyTorch（CUDA）、openai-whisper、qwen-asr。**这台机器上现已把原来的 pyVideoTrans 环境整套复制进本软件目录**（见“自包含 ASR 运行环境”一节）：
 
-**A. 复用已装好的 pyVideoTrans 环境（这台机器就是这样，已配置好）**
+- ASR Python：\`asr_runtime\python\python.exe\`（相对路径；源码运行时位于软件根目录）
+- asr_bootstrap_paths：\`.vendor\` → \`asr_runtime\_internal\` → \`asr_runtime\python\appcode\`（最后一个是 append 兜底）
+- Whisper 模型：\`models\large-v3.pt\`
+- Qwen 目录：\`models\Qwen3-ASR-1.7B\`；ForcedAligner：\`models\Qwen3-ForcedAligner-0.6B\`
+- ffmpeg / ffprobe：\`tools\ffmpeg\ffmpeg.exe\`、\`tools\ffmpeg\ffprobe.exe\`
 
-设置里填：
-
-- ASR Python：D:\pyvideotrans\env310\python.exe
-- asr_bootstrap_paths（每行一个。倒数第二前是插到 sys.path 头部，最后一行是 append 兜底）：
-  1. I:\翻译总结软件\.vendor （只为了让 Qwen 的 transformers 用到 Pillow 12；否则会被旧 Pillow 8.4 卡住导入）
-  2. D:\pyvideotrans\win-pyvideotrans-v4.11\_internal
-  3. D:\pyvideotrans\env310\appcode （**必须放最后**：里面有不同 Python 版本编译的 stdlib .pyc，放前面会出现 bad magic number in struct）
-- Whisper 模型：D:\pyvideotrans\win-pyvideotrans-v4.11\models\large-v3.pt
-- Qwen 目录：I:\翻译总结软件\models\Qwen3-ASR-1.7B
-
-**B. 全新独立环境**
+如果要在另一台机器上重建 ASR 环境（可选）：
 
 ~~~powershell
 uv venv .asr-venv --python 3.12
@@ -333,7 +340,7 @@ python scripts\download_models.py
 ~~~
 
 然后在设置“高级”里把 ASR Python 指向 .asr-venv\Scripts\python.exe，模型目录填 models\...。
-（全新环境的包版本兼容性未在本机逐项实测；最稳的是上面 A，已经验证。）
+（全新环境的包版本兼容性未在本机逐项实测；最稳的是已内置并实跑验证的 asr_runtime。）
 
 下载模型（ModelScope 镜像，在这条网络上比 HuggingFace 快很多）：
 
@@ -390,7 +397,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-31 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警。
+32 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）。
 
 已在本机做过端到端验证（data/test_input）：
 
