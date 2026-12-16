@@ -44,6 +44,13 @@ def _asr_title(payload: dict[str, Any], backend: str) -> str:
         if name and name.lower() not in ('large-v3', 'large-v3.pt'):
             return 'Whisper · ' + name.rsplit('.', 1)[0] + ' 识别结果'
         return 'Whisper large-v3 识别结果'
+    if backend == 'faster_whisper':
+        if name:
+            low = name.lower()
+            if 'translate' in low and 'zh' in low:
+                return '海南鸡 v2 · 日→中直译 识别结果'
+            return 'Faster-Whisper · ' + name + ' 识别结果'
+        return 'Faster-Whisper 识别结果'
     return 'ASR 识别结果'
 
 
@@ -72,6 +79,13 @@ def build_asr_docx(payload: dict[str, Any], source_name: str = '') -> bytes:
     elif backend == 'whisper':
         meta_bits.append('识别引擎：Whisper large-v3')
         meta_bits.append('时间戳：word_timestamps')
+    elif backend == 'faster_whisper':
+        meta_bits.append('识别引擎：Faster-Whisper (CTranslate2)')
+        if payload.get('task'):
+            meta_bits.append('任务：' + ('translate（直译中文）' if payload.get('task') == 'translate' else 'transcribe'))
+        if payload.get('compute_type'):
+            meta_bits.append('精度：' + str(payload.get('compute_type')))
+        meta_bits.append('时间戳：segment timestamps')
     if payload.get('language'):
         meta_bits.append('语言：' + str(payload.get('language')))
     meta_bits.append('段数：' + str(len(items)))

@@ -31,14 +31,23 @@ class OptionTests(unittest.TestCase):
 
     def test_qwen_worker_device_config(self):
         s = dict(DEFAULT_SETTINGS)
-        s.update({'qwen_device': 'cuda', 'qwen_batch_size': 4})
+        self.assertEqual(s['asr_device'], 'auto')
+        s.update({'asr_device': 'cuda', 'qwen_batch_size': 4})
         cfg = worker_config('qwen3', s)
         self.assertEqual(cfg['qwen_device'], 'cuda')
         self.assertEqual(cfg['qwen_batch_size'], 4)
-        s.update({'qwen_device': 'cpu', 'qwen_batch_size': 99})
+        s.update({'asr_device': 'cpu', 'qwen_batch_size': 99})
         cfg = worker_config('qwen3', s)
         self.assertEqual(cfg['qwen_device'], 'cpu')
         self.assertEqual(cfg['qwen_batch_size'], 8)
+        s.update({'asr_device': 'auto'})
+        self.assertEqual(worker_config('qwen3', s)['qwen_device'], 'auto')
+        self.assertEqual(worker_config('whisper', s)['whisper_device'], 'auto')
+        s.update({'translation_provider': 'chickenrice', 'summary_provider': 'custom'})
+        o = normalize_batch_options(s)
+        self.assertEqual(o['translation_provider'], 'chickenrice')
+        self.assertEqual(o['summary_provider'], 'custom')
+        self.assertEqual(normalize_batch_options({'translation_provider': 'weird'})['translation_provider'], 'deepseek')
 
     def test_provider_problem(self):
         s = dict(DEFAULT_SETTINGS)
@@ -49,6 +58,14 @@ class OptionTests(unittest.TestCase):
         self.assertIsNotNone(provider_problem(s, 'local'))
         s['local_llm_model'] = 'qwen2.5:7b'
         self.assertIsNone(provider_problem(s, 'local'))
+        self.assertIsNotNone(provider_problem(s, 'custom'))
+        s['custom_llm_base_url'] = 'https://relay.example/v1'
+        s['custom_llm_model'] = 'relay-model'
+        self.assertIsNone(provider_problem(s, 'custom'))
+        with patch('app.asr_models.chickenrice_model', return_value=None):
+            self.assertIsNotNone(provider_problem(s, 'chickenrice'))
+        with patch('app.asr_models.chickenrice_model', return_value={'id': 'fw__x'}):
+            self.assertIsNone(provider_problem(s, 'chickenrice'))
 
     def test_translate_conflict_choices(self):
         c = {'units': [

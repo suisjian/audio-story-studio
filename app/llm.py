@@ -13,7 +13,9 @@ class LLMError(RuntimeError):
 
 PROVIDER_LABELS = {
     'deepseek': 'DeepSeek API',
+    'custom': '第三方中转 API',
     'local': '本地小模型（OpenAI 兼容）',
+    'chickenrice': '海南鸡 v2 本地直译',
 }
 
 
@@ -37,6 +39,20 @@ def provider_problem(settings: dict[str, Any], provider: str) -> str | None:
         if not str(settings.get('local_llm_model') or '').strip():
             return '未配置本地模型名（例如 qwen2.5:3b）'
         return None
+    if provider == 'custom':
+        if not str(settings.get('custom_llm_base_url') or '').strip():
+            return '未配置第三方中转 API 的 Base URL（OpenAI 兼容，如 https://your-relay.example/v1）'
+        if not str(settings.get('custom_llm_model') or '').strip():
+            return '未配置第三方中转 API 的模型名'
+        return None
+    if provider == 'chickenrice':
+        try:
+            from . import asr_models
+            if asr_models.chickenrice_model(settings) is None:
+                return '未找到海南鸡 v2 本地直译模型（models\\whisper-large-v2-translate-zh-v0.2-st-ct2）'
+        except Exception as e:
+            return f'海南鸡 v2 模型检测失败: {e}'
+        return None
     return f'未知的 LLM 提供方: {provider}'
 
 
@@ -57,6 +73,14 @@ def _profile(settings: dict[str, Any], provider: str) -> dict[str, Any]:
             'api_key': str(settings.get('local_llm_api_key') or '').strip(),
             'model': str(settings.get('local_llm_model') or ''),
             'temperature': float(settings.get('local_llm_temperature', settings.get('deepseek_temperature', 0.2))),
+        }
+    if provider == 'custom':
+        return {
+            'name': 'custom',
+            'base_url': str(settings.get('custom_llm_base_url') or '').rstrip('/'),
+            'api_key': str(settings.get('custom_llm_api_key') or '').strip(),
+            'model': str(settings.get('custom_llm_model') or ''),
+            'temperature': float(settings.get('custom_llm_temperature', 0.2)),
         }
     raise LLMError('未知的 LLM 提供方: ' + str(provider))
 

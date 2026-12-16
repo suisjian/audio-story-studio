@@ -24,6 +24,14 @@ class AsrModelDiscoveryTests(unittest.TestCase):
         (root / 'whisper-turbo.pt').write_bytes(b'1' * 2048)
         (root / 'nested').mkdir()
         (root / 'nested' / 'tiny-model.pt').write_bytes(b'2' * 2048)
+        ct = root / 'whisper-large-v2-translate-zh-v0.2-st-ct2'
+        ct.mkdir()
+        (ct / 'config.json').write_text('{}', encoding='utf-8')
+        (ct / 'model.bin').write_bytes(b'3' * 4096)
+        ct2 = root / 'whisper-ja-1.5B-ct2'
+        ct2.mkdir()
+        (ct2 / 'config.json').write_text('{}', encoding='utf-8')
+        (ct2 / 'model.bin').write_bytes(b'4' * 4096)
 
     def test_discover_custom_models_and_skip_aligner(self):
         with tempfile.TemporaryDirectory() as d:
@@ -36,10 +44,17 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertEqual(models[0]['id'], 'qwen3')
             self.assertEqual(models[1]['id'], 'whisper')
             custom = [m for m in models if m.get('custom')]
-            self.assertEqual(len(custom), 3)
+            self.assertEqual(len(custom), 5)
             self.assertFalse(any('ForcedAligner' in m['label'] for m in models))
             self.assertTrue(any(m['backend'] == 'qwen3' and 'Qwen3-ASR-Custom' in m['label'] for m in custom))
             self.assertEqual(sum(1 for m in custom if m['backend'] == 'whisper'), 2)
+            fw = [m for m in custom if m['backend'] == 'faster_whisper']
+            self.assertEqual(len(fw), 2)
+            cr = next(m for m in fw if 'translate' in m['label'] or m.get('translate_capable'))
+            self.assertEqual(cr['task'], 'translate')
+            self.assertTrue(cr['translate_capable'])
+            self.assertIn('海南鸡', cr['label'])
+            self.assertEqual(len(asr_models.chickenrice_models(settings)), 1)
             self.assertEqual(asr_models.engine_ids(settings), [m['id'] for m in asr_models.discover_models(settings, models_dir_override=root)])
             self.assertEqual(asr_models.backend_for(custom[0]['id'], settings), custom[0]['backend'])
 
@@ -51,6 +66,10 @@ class AsrModelDiscoveryTests(unittest.TestCase):
         # Pre-feature payload without backend keeps old behavior.
         old = {'segments': [{'start': 0, 'end': 1, 'text': 'hello'}]}
         self.assertEqual(units_for_engine(old, 'whisper', 5.0)[0]['text'], 'hello')
+        fw = {'backend': 'faster_whisper', 'segments': [{'start': 0, 'end': 2, 'text': 'これ'}]}
+        u = units_for_engine(fw, 'fw__chickenrice-abc123', 5.0)
+        self.assertEqual(len(u), 1)
+        self.assertEqual(u[0]['text'], 'これ')
 
     def test_worker_config_uses_custom_model_path_and_backend(self):
         with tempfile.TemporaryDirectory() as d:
@@ -68,6 +87,14 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertEqual(qc['qwen_batch_size'], 3)
             wc = worker_config(w['id'], s)
             self.assertEqual(wc['whisper_model_path'], w['path'])
+            f = next(m for m in models if m.get('custom') and m['backend'] == 'faster_whisper' and m.get('translate_capable'))
+            fc = worker_config(f['id'], s)
+            self.assertEqual(fc['fw_model_path'], f['path'])
+            self.assertEqual(fc['fw_task'], 'translate')
+            self.assertEqual(fc['fw_device'], 'auto')
+            self.assertEqual(fc['fw_compute_type'], 'auto')
+            s['asr_device'] = 'cuda'
+            self.assertEqual(worker_config(f['id'], s)['fw_device'], 'cuda')
 
     def test_custom_tier_rules_overrides_and_gpu_adaptation(self):
         s = dict(DEFAULT_SETTINGS)

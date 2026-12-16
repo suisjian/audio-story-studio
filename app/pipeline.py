@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import asr_models, config, vram
+from . import asr_models, chickenrice_translate, config, vram
 from . import consensus as consensus_mod
 from . import dedupe
 from .audio_analysis import analyze_channels, prepare_wav
@@ -51,7 +51,7 @@ def _exec(task, *args) -> None:
         traceback.print_exc()
 
 
-def submit_scan(bid: str, auto_process: bool = True) -> bool:
+def submit_scan(bid: str, auto_process: bool = False) -> bool:
     if not _claim(bid):
         return False
     _EXECUTOR.submit(_scan_and_maybe_process, bid, auto_process)
@@ -311,7 +311,12 @@ def _process_batch(bid: str) -> None:
     trans_provider = opts.get('translation_provider') or 'deepseek'
     do_summary = bool(opts.get('do_summary', True))
     sum_setting = opts.get('summary_provider') or 'inherit'
-    summary_provider = (trans_provider if trans_provider != 'none' else 'deepseek') if sum_setting == 'inherit' else sum_setting
+    if sum_setting == 'inherit':
+        #'inherit' only makes sense for LLM providers; for ChickenRice/none fall
+        # back to DeepSeek API (summary always independently selectable).
+        summary_provider = trans_provider if trans_provider in ('deepseek', 'custom', 'local') else 'deepseek'
+    else:
+        summary_provider = sum_setting
 
     # A retry after a failed attempt should retry failed groups; completed
     # stages are still skipped below via group['stages'].
@@ -538,9 +543,19 @@ def _process_batch(bid: str) -> None:
             try:
                 _set_progress(batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}：{g["representative"]["rel"]}')
                 cues = parse_srt(orig_srt.read_text(encoding='utf-8'))
-                translated = translate_cues(cues, settings, provider=trans_provider,
-                                            progress=lambda a, b, gi=gi: _set_progress(
-                                                batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
+                if trans_provider == 'chickenrice':
+                    _audio = gd / 'prepared.wav'
+                    if not _audio.exists():
+                        _audio = Path(g['representative'].get('path') or '')
+                    translated = chickenrice_translate.translate_cues(
+                        cues, settings, str(_audio),
+                        progress=lambda a, b, gi=gi: _set_progress(
+                            batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（海南鸡 v2 直译）'),
+                        log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
+                else:
+                    translated = translate_cues(cues, settings, provider=trans_provider,
+                                                progress=lambda a, b, gi=gi: _set_progress(
+                                                    batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
                 qa = save_translation_outputs(gd, cues, translated)
                 g.setdefault('stages', {})['translate'] = 'done'
                 g.setdefault('stats', {})['translation'] = {'total': qa.get('total'), 'flagged': qa.get('flagged'),
@@ -565,7 +580,7 @@ def _process_batch(bid: str) -> None:
                 return True
         return False
 
-    if compare and trans_provider != 'none':
+    if compare and trans_provider not in ('none', 'chickenrice'):
         for gi, g in enumerate(groups, 1):
             if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
                 continue

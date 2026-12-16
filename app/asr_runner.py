@@ -15,25 +15,43 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKER = ROOT / 'asr_worker.py'
 
 
+def asr_device(settings: dict[str, Any]) -> str:
+    """Global local-ASR device mode: auto (CUDA if available else CPU), cuda or cpu."""
+    mode = str(settings.get('asr_device') or 'auto').strip().lower()
+    if mode not in ('auto', 'cuda', 'cpu'):
+        mode = 'auto'
+    return mode
+
+
 def worker_config(engine: str, settings: dict[str, Any]) -> dict[str, Any]:
     cfg: dict[str, Any] = {
         'language': settings.get('source_language') or 'auto',
         'initial_prompt': settings.get('asr_initial_prompt') or '',
     }
+    device = asr_device(settings)
     spec = asr_models.get_model(engine, settings) or {}
     backend = str(spec.get('backend') or engine)
     if backend == 'whisper':
         cfg.update({
             'whisper_model_path': spec.get('path') or settings.get('whisper_model_path') or '',
-            'whisper_device': settings.get('whisper_device') or 'cuda',
+            'whisper_device': device,
         })
     if backend == 'qwen3':
         cfg.update({
             'qwen_asr_dir': spec.get('path') or settings.get('qwen_asr_dir') or '',
             'qwen_aligner_dir': settings.get('qwen_aligner_dir') or '',
-            'qwen_device': settings.get('qwen_device') or 'cuda',
+            'qwen_device': device,
             'qwen_batch_size': max(1, min(8, int(settings.get('qwen_batch_size') or 4))),
             'qwen_max_new_tokens': 512,
+        })
+    if backend == 'faster_whisper':
+        cfg.update({
+            'fw_model_path': spec.get('path') or '',
+            'fw_device': device,
+            'fw_compute_type': str(settings.get('faster_whisper_compute_type') or 'auto'),
+            'fw_task': str(spec.get('task') or 'transcribe'),
+            'fw_beam_size': 1,
+            'fw_vad_filter': False,
         })
     return cfg
 

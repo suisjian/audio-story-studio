@@ -98,16 +98,19 @@
         <label class="bo-check"><input type="checkbox" id="optCompare"> 两次 ASR 互相对比</label>
         <label>翻译
           <select id="optTranslationProvider">
-            <option value="deepseek">DeepSeek API</option>
+            <option value="deepseek">API · DeepSeek 官方/中转</option>
+            <option value="custom">第三方中转 API</option>
             <option value="local">本地小模型</option>
+            <option value="chickenrice">海南鸡 v2 本地直译</option>
             <option value="none">不翻译</option>
           </select>
         </label>
         <label class="bo-check"><input type="checkbox" id="optDoSummary"> 生成故事总结</label>
         <label>总结接口
           <select id="optSummaryProvider">
-            <option value="inherit">跟随翻译</option>
+            <option value="inherit">跟随翻译（非 API 时用 DeepSeek）</option>
             <option value="deepseek">DeepSeek API</option>
+            <option value="custom">第三方中转 API</option>
             <option value="local">本地小模型</option>
           </select>
         </label>
@@ -166,114 +169,145 @@
     </div>
     <div class="modal-body">
       <div class="form-section">
-        <h3>DeepSeek（翻译 + 故事总结）</h3>
-        <label class="field"><span>API Key <small id="keyHint"></small></span><input id="setApiKey" type="password" placeholder="留空则保持现有 Key" autocomplete="off"></label>
-        <div class="two-col">
-          <label class="field"><span>Model</span><input id="setModel" type="text" placeholder="deepseek-v4-flash"></label>
-          <label class="field"><span>Base URL</span><input id="setBaseUrl" type="text" placeholder="https://api.deepseek.com"></label>
-        </div>
-        <div class="form-line"><button class="btn ghost small" id="btnClearKey" type="button">清除 API Key</button><span class="muted small">Key 只存放在本机 data/settings.json，不会被前端读回。</span></div>
-      </div>
-      <div class="form-section">
-        <h3>语言与 ASR 引擎</h3>
+        <h3>① ASR · 语音识别</h3>
         <div class="two-col">
           <label class="field"><span>源语言</span>
             <select id="setLang"><option value="ja">日语</option><option value="auto">自动检测</option><option value="zh">中文</option><option value="en">英语</option><option value="ko">韩语</option></select>
           </label>
-          <label class="field"><span>主 ASR（字幕时间轴锚点）</span>
-            <select id="setPrimary"><option value="qwen3">Qwen3-ASR 1.7B</option><option value="whisper">Whisper large-v3</option></select>
+          <label class="field"><span>ASR 次数（新批次默认）</span>
+            <select id="setAsrCount"><option value="1">1 次（只跑主 ASR）</option><option value="2">2 次（主 + 校验）</option></select>
           </label>
         </div>
-        <label class="field"><span>校验 ASR（对照）</span>
-          <select id="setSecondary">
-            <option value="">自动（另一个引擎）</option>
-            <option value="qwen3">Qwen3-ASR 1.7B（+ ForcedAligner）</option>
-            <option value="whisper">Whisper large-v3</option>
-          </select>
-        </label>
-        <div class="form-line">
-          <button class="btn tiny ghost" id="btnRefreshModels" type="button">刷新自定义模型</button>
-          <span class="muted small" id="asrModelHint"></span>
-        </div>
-        <div class="vram-hint" id="asrVramHint"></div>
-        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可以分别选择不同引擎/模型。只跑一个 ASR、不做校验时，把下方“默认处理流程”的 ASR 次数设为 1。修改角色只对之后新建/重算的共识生效，已有批次的共识不会自动翻转。把 Whisper .pt 或 Qwen3-ASR 模型目录放进软件 models 文件夹，打开设置会自动识别为新的选项。</p>
-      </div>
-      <div class="form-section">
-        <h3>默认处理流程（用于新批次）</h3>
         <div class="two-col">
-          <label class="field"><span>ASR 次数</span>
-            <select id="setAsrCount"><option value="1">1 次（更快）</option><option value="2">2 次（更稳）</option></select>
+          <label class="field"><span>主 ASR（字幕时间轴锚点）</span>
+            <select id="setPrimary"></select>
           </label>
-          <label class="field"><span>翻译方式</span>
-            <select id="setTranslationProvider">
-              <option value="deepseek">DeepSeek API</option>
-              <option value="local">本地小模型（OpenAI 兼容）</option>
-              <option value="none">不翻译</option>
-            </select>
+          <label class="field"><span>校验 ASR（第二 ASR，对照）</span>
+            <select id="setSecondary"></select>
           </label>
         </div>
         <div class="check-row">
           <label><input type="checkbox" id="setAsrCompare"> 两次 ASR 互相对比（看差异段落）</label>
-          <label><input type="checkbox" id="setDoSummary"> 生成故事总结</label>
         </div>
-        <label class="field"><span>总结接口</span>
-          <select id="setSummaryProvider">
-            <option value="inherit">跟随翻译（翻译关闭时用 DeepSeek API）</option>
-            <option value="deepseek">DeepSeek API</option>
-            <option value="local">本地小模型</option>
-          </select>
-        </label>
-      </div>
-      <details class="advanced">
-        <summary>本地小模型设置（OpenAI 兼容接口，Ollama / LM Studio 等）</summary>
         <div class="two-col">
-          <label class="field"><span>Base URL</span><input id="setLocalBase" type="text" placeholder="http://127.0.0.1:11434/v1"></label>
-          <label class="field"><span>模型名称</span><input id="setLocalModel" type="text" placeholder="qwen2.5:7b"></label>
-        </div>
-        <label class="field"><span>API Key（可选）<small id="localKeyHint"></small></span><input id="setLocalKey" type="password" placeholder="留空则保持现有 Key（本地服务通常不需要）" autocomplete="off"></label>
-        <div class="form-line"><button class="btn ghost small" id="btnClearLocalKey" type="button">清除本地 API Key</button></div>
-        <p class="muted small">本地小模型走 OpenAI 兼容的 /chat/completions 接口，例如 Ollama 的 http://127.0.0.1:11434/v1 或 LM Studio 的 http://127.0.0.1:1234/v1。模型需要先在对应工具里下载好。</p>
-      </details>
-      <details class="advanced">
-        <summary>高级：模型与 Python 运行环境</summary>
-        <label class="field"><span>ASR Python 解释器 <small>— 需要装有 torch / whisper / qwen_asr</small></span><input id="setAsrPython" type="text"></label>
-        <label class="field"><span>ASR bootstrap 路径（每行一个，加到 sys.path）</span><textarea id="setBootstrap" rows="3"></textarea></label>
-        <label class="field"><span>Whisper 模型文件（.pt）</span><input id="setWhisperPath" type="text"></label>
-        <div class="two-col">
-          <label class="field"><span>Qwen3-ASR 模型目录</span><input id="setQwenDir" type="text"></label>
-          <label class="field"><span>ForcedAligner 模型目录</span><input id="setAlignerDir" type="text"></label>
-        </div>
-        <label class="field"><span>自定义模型目录（留空 = 软件 models 文件夹；也可填外部目录）</span><input id="setModelsDir" type="text" placeholder="留空使用软件根目录的 models"></label>
-        <p class="muted small">自动识别规则：<code>*.pt</code> 识别为 Whisper 模型；含 <code>config.json</code> 且 model_type 为 qwen3_asr 的目录识别为 Qwen3-ASR 模型（ForcedAligner 会被排除）。识别出来的模型会出现在上面的“主 ASR / 校验 ASR”下拉里。</p>
-        <div class="two-col">
-          <label class="field"><span>Qwen3 运行设备</span>
-            <select id="setQwenDevice"><option value="cuda">CUDA（显存，推荐）</option><option value="cpu">CPU（系统内存，慢；仅明确选择才会用）</option></select>
+          <label class="field"><span>本地 ASR 运行设备</span>
+            <select id="setAsrDevice">
+              <option value="auto">自动（有 CUDA 用显存，否则 CPU）</option>
+              <option value="cuda">CUDA 显存（需要可用 NVIDIA 显卡）</option>
+              <option value="cpu">CPU（慢）</option>
+            </select>
           </label>
           <label class="field"><span>Qwen3 显存批大小（1–8，显存不够就调小）</span><input id="setQwenBatch" type="number" min="1" max="8" step="1"></label>
         </div>
         <div class="two-col">
-          <label class="field"><span>Whisper 运行设备</span>
-            <select id="setWhisperDevice"><option value="cuda">CUDA（显存，推荐）</option><option value="cpu">CPU（系统内存，慢；仅明确选择才会用）</option></select>
+          <label class="field"><span>faster-whisper / CT2 精度档</span>
+            <select id="setFwCompute">
+              <option value="auto">自动（按显卡支持选最优）</option>
+              <option value="float16">float16</option>
+              <option value="bfloat16">bfloat16</option>
+              <option value="int8_float16">int8_float16（省显存）</option>
+              <option value="int8_bfloat16">int8_bfloat16</option>
+              <option value="int8">int8</option>
+            </select>
           </label>
+          <div class="field"><span>&nbsp;</span>
+            <div class="form-line"><button class="btn tiny ghost" id="btnRefreshModels" type="button">刷新自定义模型</button><span class="muted small" id="asrModelHint"></span></div>
+          </div>
         </div>
-        <div class="two-col">
-          <label class="field"><span>ffmpeg.exe</span><input id="setFfmpeg" type="text"></label>
-          <label class="field"><span>ffprobe.exe</span><input id="setFfprobe" type="text"></label>
+        <div class="vram-hint" id="asrVramHint"></div>
+        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可分别选择 Qwen3-ASR、Whisper .pt、faster-whisper/CT2 模型（含海南鸡 v2 直译）。只跑一个 ASR 时把 ASR 次数设为 1。设备“自动”会在有 CUDA 时用显存，没有时用 CPU；显式选 CUDA 则缺 CUDA 会报错而不是静默回退。把模型目录放进 models 文件夹，打开设置会自动识别。注意：<b>海南鸡 v2 直译模型输出的是中文</b>（不是日文原文），不适合当校验 ASR（会与日文原文大量冲突），建议作为单 ASR 或“翻译方式 → 海南鸡 v2”使用。</p>
+        <details class="advanced" id="tierSettingsBox">
+          <summary>自定义 ASR 显存档位</summary>
+          <div class="two-col">
+            <label class="field"><span>轻档上限（GB）</span><input id="setTierLight" type="number" min="0.1" step="0.1"></label>
+            <label class="field"><span>中档上限（GB）</span><input id="setTierMedium" type="number" min="0.1" step="0.1"></label>
+          </div>
+          <div class="two-col">
+            <label class="field"><span>显存告警阈值（%）</span><input id="setVramWarn" type="number" min="1" max="100" step="1"></label>
+            <label class="field"><span>显存预留（MB）</span><input id="setVramReserve" type="number" min="0" step="64"></label>
+          </div>
+          <p class="muted small">档位按“显存估算”判断：≤轻档上限=轻档，≤中档上限=中档，再高=重档。可逐模型覆盖显存估算（MB）和档位名称（留空=自动估算 / 自动档位）。换一台电脑会自动按新显卡重新读取显存。</p>
+          <div id="asrTierEditor" class="tier-editor"></div>
+        </details>
+        <details class="advanced">
+          <summary>高级：ASR 模型路径与 Python 运行环境</summary>
+          <label class="field"><span>ASR Python 解释器 <small>— 需要装有 torch / whisper / qwen_asr / faster-whisper</small></span><input id="setAsrPython" type="text"></label>
+          <label class="field"><span>ASR bootstrap 路径（每行一个，加到 sys.path）</span><textarea id="setBootstrap" rows="3"></textarea></label>
+          <label class="field"><span>Whisper 模型文件（.pt）</span><input id="setWhisperPath" type="text"></label>
+          <div class="two-col">
+            <label class="field"><span>Qwen3-ASR 模型目录</span><input id="setQwenDir" type="text"></label>
+            <label class="field"><span>ForcedAligner 模型目录</span><input id="setAlignerDir" type="text"></label>
+          </div>
+          <label class="field"><span>自定义模型目录（留空 = 软件 models 文件夹；也可填外部目录）</span><input id="setModelsDir" type="text" placeholder="留空使用软件根目录的 models"></label>
+          <p class="muted small">自动识别规则：<code>*.pt</code> → Whisper（openai-whisper）；<code>config.json + model.bin</code> → faster-whisper/CT2（含海南鸡 v2 translate-zh 模型）；含 <code>config.json</code> 且 model_type 为 qwen3_asr 的目录 → Qwen3-ASR（ForcedAligner 会被排除）。</p>
+          <div class="two-col">
+            <label class="field"><span>ffmpeg.exe</span><input id="setFfmpeg" type="text"></label>
+            <label class="field"><span>ffprobe.exe</span><input id="setFfprobe" type="text"></label>
+          </div>
+        </details>
+      </div>
+
+      <div class="form-section">
+        <h3>② 翻译</h3>
+        <label class="field"><span>翻译方式（新批次默认）</span>
+          <select id="setTranslationProvider">
+            <option value="deepseek">API 翻译 · DeepSeek 官方 / 第三方中转（OpenAI 兼容）</option>
+            <option value="custom">第三方中转 API（独立配置 Base URL / Key / 模型）</option>
+            <option value="local">本地小模型（OpenAI 兼容，Ollama / LM Studio 等）</option>
+            <option value="chickenrice">海南鸡 v2 · 本地音声直译（CT2，日→中，输出中文）</option>
+            <option value="none">不翻译</option>
+          </select>
+        </label>
+        <details class="advanced" id="transApiDetails">
+          <summary>API 翻译设置（DeepSeek 官方 / 可改 Base URL 用中转站）</summary>
+          <label class="field"><span>API Key <small id="keyHint"></small></span><input id="setApiKey" type="password" placeholder="留空则保持现有 Key" autocomplete="off"></label>
+          <div class="two-col">
+            <label class="field"><span>Model</span><input id="setModel" type="text" placeholder="deepseek-v4-flash"></label>
+            <label class="field"><span>Base URL</span><input id="setBaseUrl" type="text" placeholder="https://api.deepseek.com"></label>
+          </div>
+          <div class="form-line"><button class="btn ghost small" id="btnClearKey" type="button">清除 API Key</button><span class="muted small">Key 只存放在本机 data/settings.json，不会被前端读回。</span></div>
+        </details>
+        <details class="advanced" id="transCustomDetails">
+          <summary>第三方中转 API 设置（独立配置，可用于翻译和/或总结）</summary>
+          <div class="two-col">
+            <label class="field"><span>Base URL（OpenAI 兼容，含 /v1）</span><input id="setCustomBase" type="text" placeholder="https://your-relay.example/v1"></label>
+            <label class="field"><span>模型名称</span><input id="setCustomModel" type="text" placeholder="模型名"></label>
+          </div>
+          <label class="field"><span>API Key <small id="customKeyHint"></small></span><input id="setCustomKey" type="password" placeholder="留空则保持现有 Key" autocomplete="off"></label>
+          <div class="form-line"><button class="btn ghost small" id="btnClearCustomKey" type="button">清除中转 API Key</button></div>
+        </details>
+        <details class="advanced" id="transLocalDetails">
+          <summary>本地小模型设置（OpenAI 兼容接口，Ollama / LM Studio 等）</summary>
+          <div class="two-col">
+            <label class="field"><span>Base URL</span><input id="setLocalBase" type="text" placeholder="http://127.0.0.1:11434/v1"></label>
+            <label class="field"><span>模型名称</span><input id="setLocalModel" type="text" placeholder="qwen2.5:7b"></label>
+          </div>
+          <label class="field"><span>API Key（可选）<small id="localKeyHint"></small></span><input id="setLocalKey" type="password" placeholder="留空则保持现有 Key（本地服务通常不需要）" autocomplete="off"></label>
+          <div class="form-line"><button class="btn ghost small" id="btnClearLocalKey" type="button">清除本地 API Key</button></div>
+          <p class="muted small">本地小模型走 OpenAI 兼容的 /chat/completions 接口，例如 Ollama 的 http://127.0.0.1:11434/v1 或 LM Studio 的 http://127.0.0.1:1234/v1。模型需要先在对应工具里下载好。</p>
+        </details>
+        <details class="advanced" id="transChickenriceDetails">
+          <summary>海南鸡 v2 本地音声直译（不经过文本 LLM，直接由音频出中文）</summary>
+          <label class="field"><span>本地直译模型</span><select id="setChickenriceModel"><option value="">自动（第一个已发现的海南鸡 v2 模型）</option></select></label>
+          <p class="muted small" id="chickenriceHint">海南鸡 v2 只看音频输出中文，不走 LLM；它没有逐句原文对照，共识冲突候选的中文对照会被跳过。请在“翻译方式”里选“海南鸡 v2 · 本地音声直译”后使用。</p>
+        </details>
+      </div>
+
+      <div class="form-section">
+        <h3>③ 总结 · 故事笔记</h3>
+        <div class="check-row">
+          <label><input type="checkbox" id="setDoSummary"> 生成故事总结</label>
         </div>
-      </details>
-      <details class="advanced" id="tierSettingsBox">
-        <summary>自定义 ASR 显存档位</summary>
-        <div class="two-col">
-          <label class="field"><span>轻档上限（GB）</span><input id="setTierLight" type="number" min="0.1" step="0.1"></label>
-          <label class="field"><span>中档上限（GB）</span><input id="setTierMedium" type="number" min="0.1" step="0.1"></label>
-        </div>
-        <div class="two-col">
-          <label class="field"><span>显存告警阈值（%）</span><input id="setVramWarn" type="number" min="1" max="100" step="1"></label>
-          <label class="field"><span>显存预留（MB）</span><input id="setVramReserve" type="number" min="0" step="64"></label>
-        </div>
-        <p class="muted small">档位按“显存估算”判断：≤轻档上限=轻档，≤中档上限=中档，再高=重档。可逐模型覆盖显存估算（MB）和档位名称（留空=自动估算 / 自动档位）。换一台电脑会自动按新显卡重新读取显存。</p>
-        <div id="asrTierEditor" class="tier-editor"></div>
-      </details>
+        <label class="field"><span>总结 API（独立选择，不与翻译 API 绑定）</span>
+          <select id="setSummaryProvider">
+            <option value="inherit">跟随翻译（若翻译不是 API 则用 DeepSeek API）</option>
+            <option value="deepseek">DeepSeek API（使用上面的 API 翻译配置）</option>
+            <option value="custom">第三方中转 API（使用上面的中转 API 配置）</option>
+            <option value="local">本地小模型（使用上面的本地小模型配置）</option>
+          </select>
+        </label>
+        <p class="muted small">总结接口可单独选择，不必跟翻译接口一致：例如翻译用海南鸡 v2 本地直译，总结仍可用 DeepSeek API 或你自己的第三方中转站。总结默认读取中文译文字幕（若未翻译则用原文字幕）。</p>
+      </div>
     </div>
     <div class="modal-foot">
       <span id="settingsStatus" class="muted small"></span>

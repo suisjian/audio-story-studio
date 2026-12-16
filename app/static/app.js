@@ -255,6 +255,7 @@
     btn.disabled = running || b.status === 'done' || !b.groups || !b.groups.length;
     if (running) btn.textContent = '处理中…';
     else if (b.status === 'done') btn.textContent = '已完成';
+    else if (b.status === 'ready') btn.textContent = '开始处理';
     else btn.textContent = '继续处理';
     byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
     fillBatchOptions(b, running);
@@ -878,7 +879,7 @@
         await api('/api/batches/' + encodeURIComponent(r.id) + '/upload?rel=' + encodeURIComponent(item.path), {method: 'POST', body: fd});
       }
       toast('上传完成，开始扫描去重…', false);
-      await jsonPost('/api/batches/' + encodeURIComponent(r.id) + '/scan-uploaded', {auto_process: true});
+      await jsonPost('/api/batches/' + encodeURIComponent(r.id) + '/scan-uploaded', {auto_process: false});
       await loadBatches();
       await selectBatch(r.id, true);
     } catch (e) {
@@ -919,10 +920,10 @@
     if (!paths || !paths.length) { toast('没有收到有效的音频文件路径。'); return; }
     try {
       toast('正在按拖入的音频创建批次…', true);
-      var r = await jsonPost('/api/batches/scan', {paths: paths, auto_process: true});
+      var r = await jsonPost('/api/batches/scan', {paths: paths, auto_process: false});
       await loadBatches();
       await selectBatch(r.id, true);
-      toast('已开始扫描并处理拖入的音频。', false);
+      toast('已识别拖入的音频并扫描。检查选项后点“开始处理”。', false);
     } catch (e) { toast('拖入处理失败：' + e.message); }
   };
 
@@ -937,8 +938,8 @@
     btn.disabled = true;
     try {
       toast('正在创建批次并扫描…', true);
-      var r = await jsonPost('/api/batches/scan', {path: path, auto_process: true});
-      toast('已开始扫描与去重。', false);
+      var r = await jsonPost('/api/batches/scan', {path: path, auto_process: false});
+      toast('已开始扫描与去重。扫描完后检查选项，再点“开始处理”。', false);
       await loadBatches();
       await selectBatch(r.id, true);
     } catch (e) {
@@ -1055,18 +1056,45 @@
     if (gpu) {
       h += '显存：<b>' + esc(gpu.name) + '</b> · 总 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB';
       if (peak != null) h += '；当前所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（先后加载，不会同时占满）。';
-      h += ' ASR 只加载到显存；显存不足会直接报错，不再静默改跑系统内存/CPU。';
+      var devMode = byId('setAsrDevice').value || 'auto';
+      h += ' 设备：' + (devMode === 'auto' ? '自动（有 CUDA 用显存，否则 CPU）' : (devMode === 'cuda' ? 'CUDA 显存（无 CUDA/显存不足会报错）' : 'CPU（人工指定，慢）')) + '。';
       var warns = [];
       if (peak != null && gpu.total_mb && peak > gpu.total_mb * rules.warn_percent / 100) warns.push('所选模型估算超过本机显存的 ' + rules.warn_percent + '%（自定义告警阈值），可能 OOM；请改用轻档模型或调整档位。');
       if (peak != null && peak > gpu.free_mb - rules.reserve_mb) warns.push('当前空闲显存小于“预估峰值 + 自定义预留 ' + rules.reserve_mb + ' MB”，请先关闭占显存程序或降低 qwen_batch_size。');
       if (warns.length) h += '<div class="vram-warn">⚠ ' + esc(warns.join(' ')) + '</div>';
     } else {
-      h = '未检测到 NVIDIA 显卡 / nvidia-smi；ASR 不会静默跑内存，将直接报错。你可在高级设置里明确选 CPU（很慢）。';
+      h = '未检测到 NVIDIA 显卡 / nvidia-smi：“自动”设备模式会用 CPU（很慢）；显式选 CUDA 会报错。';
     }
-    if (byId('setQwenDevice').value === 'cpu' || byId('setWhisperDevice').value === 'cpu') {
-      h += '<div class="vram-warn">⚠ 你当前明确选择了 CPU：对应 ASR 会使用系统内存（很慢），这是显式选择，不是自动回退。</div>';
+    if (byId('setAsrDevice').value === 'cpu') {
+      h += '<div class="vram-warn">⚠ 你选择了 CPU：本地 ASR 会使用系统内存（很慢），这是明确的选择。</div>';
     }
     box.innerHTML = h;
+  }
+
+  function fillChickenriceSelect(s) {
+    var sel = byId('setChickenriceModel');
+    if (!sel) return;
+    var ms = (s && s.chickenrice_models) || ((s && s.asr_models) || []).filter(function (m) { return m.backend === 'faster_whisper' && m.translate_capable; });
+    var cur = (s && s.chickenrice_model_id) || '';
+    sel.innerHTML = '<option value="">自动（第一个已发现的海南鸡 v2 模型）</option>' + ms.map(function (m) {
+      return '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + '</option>';
+    }).join('');
+    sel.value = (cur && ms.some(function (m) { return m.id === cur; })) ? cur : '';
+    var hint = byId('chickenriceHint');
+    if (hint) {
+      hint.textContent = (ms.length ? '已发现海南鸡 v2 本地直译模型：' + ms.map(function (m) { return m.label || m.id; }).join('、') + '。' : '未发现海南鸡 v2 模型（需要 models\\whisper-large-v2-translate-zh-v0.2-st-ct2，含 config.json 和 model.bin）。')
+        + ' 它直接由音频输出中文，不走文本 LLM；共识冲突候选的中文对照会被跳过。请在“翻译方式”里选“海南鸡 v2 · 本地音声直译”后使用。';
+    }
+  }
+
+  function syncProviderDetails() {
+    var tp = byId('setTranslationProvider').value;
+    var sp = byId('setSummaryProvider').value;
+    var ids = {deepseek: 'transApiDetails', custom: 'transCustomDetails', local: 'transLocalDetails', chickenrice: 'transChickenriceDetails'};
+    Object.keys(ids).forEach(function (k) {
+      var el = byId(ids[k]);
+      if (el) el.open = (tp === k) || (sp === k);
+    });
   }
 
   async function refreshModelsOnly() {
@@ -1079,6 +1107,7 @@
       var ids = (s.asr_models || []).map(function (m) { return m.id; });
       byId('setPrimary').value = ids.indexOf(p) >= 0 ? p : (s.primary_engine || ids[0] || 'qwen3');
       byId('setSecondary').value = (q === '' || ids.indexOf(q) >= 0) ? q : (s.secondary_engine || '');
+      fillChickenriceSelect(s);
       renderTierEditor(s);
       updateAsrModelHint(s);
       updateVramHint();
@@ -1099,8 +1128,8 @@
     byId('setQwenDir').value = s.qwen_asr_dir || '';
     byId('setAlignerDir').value = s.qwen_aligner_dir || '';
     byId('setModelsDir').value = s.custom_models_dir || '';
-    byId('setQwenDevice').value = s.qwen_device || 'cuda';
-    byId('setWhisperDevice').value = s.whisper_device || 'cuda';
+    byId('setAsrDevice').value = s.asr_device || 'auto';
+    byId('setFwCompute').value = s.faster_whisper_compute_type || 'auto';
     byId('setQwenBatch').value = String(s.qwen_batch_size || 4);
     byId('setTierLight').value = String(+(_numOr(s.asr_tier_light_mb, 4500) / 1024).toFixed(2));
     byId('setTierMedium').value = String(+(_numOr(s.asr_tier_medium_mb, 8000) / 1024).toFixed(2));
@@ -1119,10 +1148,16 @@
     byId('setLocalModel').value = s.local_llm_model || '';
     byId('setLocalKey').value = '';
     byId('localKeyHint').textContent = s.local_llm_api_key_set ? ('已设置 · ' + s.local_llm_api_key_hint) : '未设置';
+    byId('setCustomBase').value = s.custom_llm_base_url || '';
+    byId('setCustomModel').value = s.custom_llm_model || '';
+    byId('setCustomKey').value = '';
+    byId('customKeyHint').textContent = s.custom_llm_api_key_set ? ('已设置 · ' + s.custom_llm_api_key_hint) : '未设置';
+    fillChickenriceSelect(s);
     byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
     renderTierEditor(s);
     updateAsrModelHint(s);
     updateVramHint();
+    syncProviderDetails();
   }
 
   async function openSettings() {
@@ -1172,9 +1207,10 @@
       qwen_asr_dir: byId('setQwenDir').value.trim(),
       qwen_aligner_dir: byId('setAlignerDir').value.trim(),
       custom_models_dir: byId('setModelsDir').value.trim(),
-      qwen_device: byId('setQwenDevice').value,
-      whisper_device: byId('setWhisperDevice').value,
+      asr_device: byId('setAsrDevice').value,
+      faster_whisper_compute_type: byId('setFwCompute').value,
       qwen_batch_size: Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || 4)),
+      chickenrice_model_id: byId('setChickenriceModel').value || '',
       asr_tier_light_mb: Math.round(tierLightGb * 1024),
       asr_tier_medium_mb: Math.round(tierMediumGb * 1024),
       asr_vram_warn_percent: vramWarnPct,
@@ -1189,12 +1225,16 @@
       do_summary: !!byId('setDoSummary').checked,
       summary_provider: byId('setSummaryProvider').value,
       local_llm_base_url: byId('setLocalBase').value.trim(),
-      local_llm_model: byId('setLocalModel').value.trim()
+      local_llm_model: byId('setLocalModel').value.trim(),
+      custom_llm_base_url: byId('setCustomBase').value.trim(),
+      custom_llm_model: byId('setCustomModel').value.trim()
     };
     var k = byId('setApiKey').value.trim();
     if (k) payload.deepseek_api_key = k;
     var lk = byId('setLocalKey').value.trim();
     if (lk) payload.local_llm_api_key = lk;
+    var ck = byId('setCustomKey').value.trim();
+    if (ck) payload.custom_llm_api_key = ck;
     try {
       byId('settingsStatus').textContent = '正在保存…';
       var s = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
@@ -1204,6 +1244,19 @@
       toast('设置已保存');
       closeSettings();
       try {
+        // An untouched ready batch (scanned but not started) should pick up the
+        // new default workflow options just saved in Settings.
+        if (state.current && state.currentId && state.current.status === 'ready'
+            && !(state.current.stats && state.current.stats.done)
+            && !(state.current.groups || []).some(function (g) { return g.stages && Object.keys(g.stages).length; })) {
+          try {
+            await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/options', {
+              asr_count: s.asr_count, asr_compare: s.asr_compare,
+              translation_provider: s.translation_provider, do_summary: s.do_summary,
+              summary_provider: s.summary_provider
+            });
+          } catch (e3) {}
+        }
         await loadBatches();
         if (state.currentId) await refreshCurrent();
         if (state.selectedGid) await fetchGroupDetail(state.selectedGid);
@@ -1226,6 +1279,15 @@
       state.settings = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({clear_local_api_key: true})});
       fillSettingsForm(state.settings);
       toast('已清除本地 API Key');
+    } catch (e) { toast('清除失败：' + e.message); }
+  }
+
+  async function clearCustomKey() {
+    if (!confirm('确定要清除已保存的第三方中转 API Key 吗？')) return;
+    try {
+      state.settings = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({clear_custom_api_key: true})});
+      fillSettingsForm(state.settings);
+      toast('已清除第三方中转 API Key');
     } catch (e) { toast('清除失败：' + e.message); }
   }
 
@@ -1338,13 +1400,16 @@
     });
     byId('setSecondary').addEventListener('change', updateVramHint);
     byId('setQwenBatch').addEventListener('input', updateVramHint);
-    byId('setQwenDevice').addEventListener('change', updateVramHint);
-    byId('setWhisperDevice').addEventListener('change', updateVramHint);
+    byId('setAsrDevice').addEventListener('change', updateVramHint);
+    byId('setFwCompute').addEventListener('change', updateVramHint);
     ['setTierLight', 'setTierMedium', 'setVramWarn', 'setVramReserve'].forEach(function (id) { byId(id).addEventListener('input', updateVramHint); });
     byId('asrTierEditor').addEventListener('input', updateVramHint);
     byId('btnRefreshModels').addEventListener('click', refreshModelsOnly);
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
+    byId('btnClearCustomKey').addEventListener('click', clearCustomKey);
+    byId('setTranslationProvider').addEventListener('change', syncProviderDetails);
+    byId('setSummaryProvider').addEventListener('change', syncProviderDetails);
     byId('setAsrCount').addEventListener('change', function () {
       byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
       if (byId('setAsrCount').value === '1') byId('setAsrCompare').checked = false;

@@ -63,6 +63,8 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     out['asr_models_dir'] = str(asr_models.models_dir(s))
     out['asr_tier_rules'] = vram.tier_rules(s)
     out['asr_preflight'] = vram.preflight(s)
+    out['chickenrice_models'] = [{'id': m['id'], 'label': m.get('label') or m['id'], 'path': m.get('path')}
+                                  for m in asr_models.chickenrice_models(s)]
     return out
 
 
@@ -82,10 +84,16 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         elif k == 'local_llm_api_key':
             if v:
                 clean[k] = str(v).strip()
+        elif k == 'custom_llm_api_key':
+            if v:
+                clean[k] = str(v).strip()
         elif k == 'clear_api_key':
             if v:
                 clean[k] = True
         elif k == 'clear_local_api_key':
+            if v:
+                clean[k] = True
+        elif k == 'clear_custom_api_key':
             if v:
                 clean[k] = True
         elif k in allowed:
@@ -96,6 +104,8 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         s['deepseek_api_key'] = ''
     if clean.get('clear_local_api_key'):
         s['local_llm_api_key'] = ''
+    if clean.get('clear_custom_api_key'):
+        s['custom_llm_api_key'] = ''
     # Custom models discovered under models/ become valid engine ids too.
     valid_ids = asr_models.engine_ids(s)
     if 'asr_engines' in clean:
@@ -243,7 +253,7 @@ def _start_file_list_scan(raw_paths: list[str], name: str, auto: bool) -> dict[s
 
 @app.post('/api/batches/scan')
 def scan_batch(payload: dict[str, Any] = Body(...)):
-    auto = bool(payload.get('auto_process', True))
+    auto = bool(payload.get('auto_process', False))
     name = str(payload.get('name') or '').strip()
     raw_paths = payload.get('paths')
     if raw_paths is not None:
@@ -323,7 +333,7 @@ def scan_uploaded(bid: str, payload: dict[str, Any] = Body(default={})):
         raise HTTPException(409, '正在进行中')
     b['status'] = 'queued_scan'
     store.save(b)
-    auto = bool(payload.get('auto_process', True))
+    auto = bool(payload.get('auto_process', False))
     if not pipeline.submit_scan(bid, auto_process=auto):
         raise HTTPException(409, '正在排队')
     return {'ok': True, 'id': bid}

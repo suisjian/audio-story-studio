@@ -27,7 +27,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'qwen_asr_dir': '',
     'qwen_aligner_dir': '',
     'custom_models_dir': '',       # empty = <app>/models (auto-discover Whisper .pt + Qwen3-ASR dirs)
-    'qwen_device': 'cuda',
+    'asr_device': 'auto',           # auto | cuda | cpu for ALL local ASR backends
+    'qwen_device': 'cuda',          # legacy per-engine override (if asr_device is empty)
+    'whisper_device': 'cuda',       # legacy per-engine override
+    'faster_whisper_compute_type': 'auto',  # auto | float16 | bfloat16 | int8_float16 | int8_bfloat16 | int8
     'qwen_batch_size': 4,
     # Customisable ASR VRAM tiers / warning thresholds
     'asr_tier_light_mb': 4500,
@@ -41,6 +44,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'deepseek_base_url': 'https://api.deepseek.com',
     'deepseek_model': 'deepseek-v4-flash',
     'deepseek_temperature': 0.2,
+    'custom_llm_base_url': '',      # independent OpenAI-compatible relay API (translation or summary)
+    'custom_llm_model': '',
+    'custom_llm_api_key': '',
+    'custom_llm_temperature': 0.2,
+    'chickenrice_model_id': '',     # '' = first discovered CT2 translate-zh model
     'translate_batch_chars': 5000,
     'translate_batch_cues': 40,
     'consensus_accept': 0.92,
@@ -50,9 +58,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Workflow options (defaults for new batches; each batch snapshots its own copy).
     'asr_count': 2,                 # 1 or 2
     'asr_compare': True,            # only meaningful when asr_count == 2
-    'translation_provider': 'deepseek',  # deepseek | local | none
+    'translation_provider': 'deepseek',  # deepseek | custom | local | chickenrice | none
     'do_summary': True,
-    'summary_provider': 'inherit',  # inherit | deepseek | local
+    'summary_provider': 'inherit',  # inherit | deepseek | custom | local
     'local_llm_base_url': 'http://127.0.0.1:11434/v1',
     'local_llm_model': '',
     'local_llm_api_key': '',
@@ -185,13 +193,16 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     lkey = s.pop('local_llm_api_key', '') or ''
     s['local_llm_api_key_set'] = bool(lkey)
     s['local_llm_api_key_hint'] = ('***' + lkey[-4:]) if lkey else ''
+    ckey = s.pop('custom_llm_api_key', '') or ''
+    s['custom_llm_api_key_set'] = bool(ckey)
+    s['custom_llm_api_key_hint'] = ('***' + ckey[-4:]) if ckey else ''
     return s
 
 
 def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
     settings = load_settings()
     for key, value in payload.items():
-        if key in ('deepseek_api_key', 'local_llm_api_key'):
+        if key in ('deepseek_api_key', 'local_llm_api_key', 'custom_llm_api_key'):
             if value:  # empty means keep the existing key
                 settings[key] = str(value).strip()
             continue
@@ -201,6 +212,8 @@ def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
         settings['deepseek_api_key'] = ''
     if payload.get('clear_local_api_key'):
         settings['local_llm_api_key'] = ''
+    if payload.get('clear_custom_api_key'):
+        settings['custom_llm_api_key'] = ''
     for k, v in normalize_batch_options(settings).items():
         settings[k] = v
     save_settings(settings)
@@ -227,10 +240,10 @@ def normalize_batch_options(opts: dict[str, Any] | None) -> dict[str, Any]:
         count = 2
     compare = _as_bool(o.get('asr_compare', True), True) and count == 2
     tp = str(o.get('translation_provider') or 'deepseek')
-    if tp not in ('deepseek', 'local', 'none'):
+    if tp not in ('deepseek', 'custom', 'local', 'chickenrice', 'none'):
         tp = 'deepseek'
     sp = str(o.get('summary_provider') or 'inherit')
-    if sp not in ('inherit', 'deepseek', 'local'):
+    if sp not in ('inherit', 'deepseek', 'custom', 'local'):
         sp = 'inherit'
     return {
         'asr_count': count,

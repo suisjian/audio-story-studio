@@ -32,17 +32,22 @@ def emit(**kw):
 
 
 def _resolve_vram_device(torch, wanted, label):
-    """Return a CUDA device; never silently fall back to system RAM / CPU."""
-    want = str(wanted or 'cuda').strip().lower()
+    """Resolve a local ASR device.
+
+    auto: use CUDA when available, otherwise CPU (an explicitly chosen mode).
+    cuda: require CUDA and fail loudly if unavailable (no silent fallback).
+    cpu: use CPU.
+    """
+    want = str(wanted or 'auto').strip().lower()
     if want == 'cpu':
         return 'cpu'
-    if not torch.cuda.is_available():
-        raise RuntimeError(
-            label + ' 配置为使用显存，但当前 ASR 环境没有可用的 CUDA 设备。已禁止静默退回系统内存/CPU：'
-            '请检查显卡驱动/CUDA，或在设置 → 高级里明确选择 CPU（会很慢）。')
-    if not want.startswith('cuda'):
-        want = 'cuda'
-    return want
+    if torch.cuda.is_available():
+        return want if want.startswith('cuda') else 'cuda'
+    if want == 'auto':
+        return 'cpu'
+    raise RuntimeError(
+        label + ' 配置为使用显存，但当前 ASR 环境没有可用的 CUDA 设备。'
+        '请检查显卡驱动/CUDA，或在设置 → ASR 里把运行设备改为“自动”或 CPU（会很慢）。')
 
 
 def _cuda_mem_mb(torch):
@@ -135,6 +140,123 @@ def _run_whisper(job, cfg, ctx):
         'text': ''.join(texts),
         'segments': segments,
         'elapsed': round(time.time() - t0, 1),
+    }
+
+
+
+
+def _fw_add_dll_dirs():
+    """Make PyAV's bundled DLLs discoverable before importing faster_whisper."""
+    try:
+        for p in list(sys.path):
+            if not p:
+                continue
+            cand = Path(p) / 'av.libs'
+            if cand.is_dir():
+                try:
+                    os.add_dll_directory(str(cand))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def _resolve_fw_device(wanted, label):
+    try:
+        import ctranslate2
+        cuda_ok = ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        cuda_ok = False
+    want = str(wanted or 'auto').strip().lower()
+    if want == 'cpu':
+        return 'cpu'
+    if cuda_ok:
+        return want if want.startswith('cuda') else 'cuda'
+    if want == 'auto':
+        return 'cpu'
+    raise RuntimeError(
+        label + ' 配置为使用 CUDA 显存，但当前环境没有可用的 CUDA 设备。'
+        '请检查显卡驱动/CUDA，或在设置 → ASR 里把运行设备改为“自动”或 CPU。')
+
+
+def _select_fw_compute(device, requested):
+    try:
+        import ctranslate2
+        supported = ctranslate2.get_supported_compute_types('cuda' if device != 'cpu' else 'cpu')
+    except Exception:
+        return 'float16' if device != 'cpu' else 'int8'
+    req = str(requested or 'auto').strip().lower()
+    if req and req != 'auto' and req in supported:
+        return req
+    pref = ['bfloat16', 'float16', 'int8_bfloat16', 'int8_float16', 'int8_float32', 'int8', 'float32']
+    for ct in pref:
+        if ct in supported:
+            return ct
+    return 'float16' if device != 'cpu' else 'int8'
+
+
+def _load_faster_whisper(cfg):
+    _fw_add_dll_dirs()
+    from faster_whisper import WhisperModel
+    path = str(cfg.get('fw_model_path') or '')
+    if not path:
+        raise RuntimeError('faster-whisper 模型目录未配置')
+    device = _resolve_fw_device(cfg.get('fw_device'), 'faster-whisper')
+    compute = _select_fw_compute(device, cfg.get('fw_compute_type'))
+    try:
+        model = WhisperModel(path, device=device, compute_type=compute, local_files_only=True)
+    except Exception as e:
+        raise RuntimeError('faster-whisper 模型加载失败（模型目录: %s，设备: %s，精度: %s）：%s' % (path, device, compute, e))
+    out = {'model': model, 'device': device, 'compute_type': compute}
+    if device != 'cpu':
+        try:
+            import torch
+            out.update(_cuda_mem_mb(torch))
+        except Exception:
+            pass
+    return out
+
+
+def _run_faster_whisper(job, cfg, ctx):
+    model = ctx['model']
+    lang = cfg.get('language') or 'auto'
+    task = str(cfg.get('fw_task') or 'transcribe')
+    kwargs = dict(
+        beam_size=int(cfg.get('fw_beam_size') or 1),
+        best_of=1,
+        condition_on_previous_text=False,
+        vad_filter=bool(cfg.get('fw_vad_filter', False)),
+        word_timestamps=False,
+    )
+    if lang and lang != 'auto':
+        kwargs['language'] = lang
+    prompt = cfg.get('initial_prompt') or job.get('initial_prompt') or ''
+    if prompt:
+        kwargs['initial_prompt'] = prompt
+    t0 = time.time()
+    seg_iter, info = model.transcribe(job['audio'], task=task, **kwargs)
+    rows = []
+    texts = []
+    for s in seg_iter:
+        text = str(getattr(s, 'text', '') or '').strip()
+        if not text:
+            continue
+        try:
+            st = round(float(getattr(s, 'start', 0.0)), 3)
+            en = round(float(getattr(s, 'end', st)), 3)
+        except Exception:
+            continue
+        rows.append({'start': st, 'end': en, 'text': text})
+        texts.append(text)
+    return {
+        'backend': 'faster_whisper',
+        'model': str(cfg.get('fw_model_path') or ''),
+        'language': str(getattr(info, 'language', '') or lang),
+        'text': ''.join(texts),
+        'segments': rows,
+        'elapsed': round(time.time() - t0, 1),
+        'task': task,
+        'compute_type': ctx.get('compute_type'),
     }
 
 
@@ -248,10 +370,14 @@ def main():
         elif backend == 'qwen3':
             ctx = _load_qwen(cfg)
             loaded_name = cfg.get('qwen_asr_dir')
+        elif backend == 'faster_whisper':
+            ctx = _load_faster_whisper(cfg)
+            loaded_name = cfg.get('fw_model_path')
         else:
             emit(event='fatal', error='unknown backend: ' + str(backend))
             return 2
-        emit(event='loaded', backend=backend, model=str(loaded_name), device=str(ctx.get('device') or ''))
+        emit(event='loaded', backend=backend, model=str(loaded_name), device=str(ctx.get('device') or ''),
+             compute_type=str(ctx.get('compute_type') or ''))
     except Exception as e:
         emit(event='fatal', backend=backend, error=str(e), traceback=traceback.format_exc()[-3000:])
         return 3
@@ -265,6 +391,8 @@ def main():
         try:
             if backend == 'whisper':
                 result = _run_whisper(job, cfg, ctx)
+            elif backend == 'faster_whisper':
+                result = _run_faster_whisper(job, cfg, ctx)
             else:
                 result = _run_qwen(job, cfg, ctx)
             Path(out).parent.mkdir(parents=True, exist_ok=True)

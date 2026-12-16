@@ -7,7 +7,8 @@ batches. Extra models placed in the app's models folder (or a directory
 set via custom_models_dir) become additional, stable engine ids:
 
 * a Qwen3-ASR model directory (config.json model_type qwen3_asr)
-* a Whisper .pt checkpoint
+* a Whisper .pt checkpoint (openai-whisper)
+* a CTranslate2 / faster-whisper model directory (config.json + model.bin)
 
 The id is path-safe (usable in asr_<id>.json) and stable for a given path.
 """
@@ -125,6 +126,37 @@ def discover_models(settings: dict[str, Any] | None = None,
         except Exception:
             continue
 
+
+    # CTranslate2 / faster-whisper model directories (config.json + model.bin).
+    # These are Whisper-family models run by faster-whisper instead of openai-whisper.
+    # A model whose name contains translate-zh is the ChickenRice v2 ja->zh
+    # direct-translation model (task=translate); its output is Chinese.
+    for cp in configs:
+        try:
+            if not cp.is_file():
+                continue
+            d = cp.parent
+            if _is_qwen3_asr_dir(d):
+                continue
+            model_bin = d / 'model.bin'
+            if not model_bin.is_file():
+                continue
+            key = _norm(d)
+            if key in seen:
+                continue
+            seen.add(key)
+            low = d.name.lower()
+            direct_zh = ('translate' in low and ('zh' in low or 'chickenrice' in low)) or 'chickenrice' in low
+            out.append({
+                'id': _engine_id('fw', d), 'backend': 'faster_whisper',
+                'label': ('海南鸡 v2 · 日→中直译 (CT2)' if direct_zh else 'Faster-Whisper · ' + d.name),
+                'path': str(d.resolve()), 'custom': True,
+                'task': 'translate' if direct_zh else 'transcribe',
+                'translate_capable': direct_zh,
+            })
+        except Exception:
+            continue
+
     # OpenAI Whisper checkpoints (.pt). Only top-level-ish .pt files; skip
     # obvious helper/cache folders.
     try:
@@ -174,6 +206,23 @@ def backend_for(engine: str, settings: dict[str, Any] | None = None) -> str | No
 def label_for(engine: str, settings: dict[str, Any] | None = None) -> str:
     m = get_model(engine, settings)
     return str(m.get('label') or engine) if m else engine
+
+
+def chickenrice_models(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Direct ja->zh CTranslate2 models usable by the ChickenRice translation provider."""
+    return [m for m in discover_models(settings)
+            if m.get('backend') == 'faster_whisper' and m.get('translate_capable')]
+
+
+def chickenrice_model(settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    s = settings if settings is not None else config.load_settings()
+    ms = chickenrice_models(s)
+    want = str(s.get('chickenrice_model_id') or '').strip()
+    if want:
+        for m in ms:
+            if m.get('id') == want:
+                return m
+    return ms[0] if ms else None
 
 
 def public_models(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:

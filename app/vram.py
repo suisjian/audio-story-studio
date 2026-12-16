@@ -75,6 +75,15 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
             return None
         # weights + decoder/beam/word-timestamp activations + CUDA context
         return int(round(w * 1.05 + 900))
+    if backend == 'faster_whisper':
+        p = Path(m.get('path') or '')
+        w = _file_mb(p / 'model.bin') if p.name else 0.0
+        if w <= 0:
+            w = _qwen_weights_mb(p)
+        if w <= 0:
+            return None
+        # CTranslate2 weights are usually float16 already; add activations + context
+        return int(round(w * 1.05 + 900))
     if backend == 'qwen3':
         w = _qwen_weights_mb(m.get('path') or '')
         a = _qwen_weights_mb(settings.get('qwen_aligner_dir') or '') if settings.get('qwen_aligner_dir') else 0.0
