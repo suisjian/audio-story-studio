@@ -1007,9 +1007,15 @@
     var models = (s && s.asr_models) || [];
     var custom = models.filter(function (m) { return m.custom; });
     var hint = byId('asrModelHint');
-    if (!hint) return;
-    if (custom.length) hint.textContent = '已自动识别 ' + custom.length + ' 个自定义模型：' + custom.map(function (m) { return m.label; }).join('、');
-    else hint.textContent = '把 Whisper .pt 或 Qwen3-ASR 模型目录放进 models 文件夹后点“刷新自定义模型”。';
+    if (hint) {
+      if (custom.length) hint.textContent = '已自动识别 ' + custom.length + ' 个自定义模型：' + custom.map(function (m) { return m.label; }).join('、');
+      else hint.textContent = '把模型放进 models 文件夹后点“重新识别模型”。';
+    }
+    var dir = (s && s.asr_models_dir) || '';
+    var pathEl = byId('asrModelsDirPath');
+    if (pathEl) pathEl.textContent = dir || '（软件 models 文件夹）';
+    var dh = byId('asrModelsDirHint');
+    if (dh) dh.textContent = '当前模型文件夹：' + (dir || '（软件 models 文件夹）') + ' · 共识别 ' + models.length + ' 个模型';
   }
 
   function updateVramHint() {
@@ -1104,6 +1110,14 @@
     } catch (e) { toast('刷新模型失败：' + e.message); }
   }
 
+  async function openModelsFolder() {
+    try {
+      var r = await jsonPost('/api/open-models-dir', {});
+      if (r && r.ok) toast('已打开模型文件夹：' + (r.path || ''));
+      else toast('打开模型文件夹失败');
+    } catch (e) { toast('打开模型文件夹失败：' + e.message); }
+  }
+
   function fillSettingsForm(s) {
     state.settings = s;
     setEngineLabelMap(s.asr_models || []);
@@ -1113,8 +1127,6 @@
     byId('setLang').value = s.source_language || 'ja';
     byId('setAsrPython').value = s.asr_python || '';
     byId('setBootstrap').value = (s.asr_bootstrap_paths || []).join('\n');
-    byId('setModelsDir').value = s.custom_models_dir || '';
-    var mdh = byId('asrModelsDirHint'); if (mdh) mdh.textContent = '当前自动识别文件夹：' + (s.asr_models_dir || '(软件 models 文件夹)');
     byId('setAsrDevice').value = s.asr_device || 'auto';
     byId('setFwCompute').value = s.faster_whisper_compute_type || 'auto';
     byId('setFfmpeg').value = s.ffmpeg_path || '';
@@ -1181,7 +1193,7 @@
       asr_engines: engines,
       asr_python: byId('setAsrPython').value.trim(),
       asr_bootstrap_paths: byId('setBootstrap').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean),
-      custom_models_dir: byId('setModelsDir').value.trim(),
+      custom_models_dir: '',
       asr_device: byId('setAsrDevice').value,
       faster_whisper_compute_type: byId('setFwCompute').value,
       chickenrice_model_id: byId('setChickenriceModel').value || '',
@@ -1396,6 +1408,7 @@
     byId('setAsrDevice').addEventListener('change', updateVramHint);
     byId('setFwCompute').addEventListener('change', updateVramHint);
     byId('btnRefreshModels').addEventListener('click', refreshModelsOnly);
+    byId('btnOpenModelsDir').addEventListener('click', openModelsFolder);
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
     byId('btnClearCustomKey').addEventListener('click', clearCustomKey);

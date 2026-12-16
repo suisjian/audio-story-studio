@@ -165,6 +165,16 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertGreater(ct2, 3800)
             self.assertLess(ct2, 5000)
 
+    def test_open_models_folder_creates_dir_and_launches_explorer(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / 'models'
+            with patch('app.asr_models.os.startfile', create=True) as fake_start:
+                ok, info = asr_models.open_models_folder({'custom_models_dir': str(target)})
+            self.assertTrue(ok, info)
+            self.assertEqual(info, str(target.resolve()))
+            self.assertTrue(target.is_dir())
+            fake_start.assert_called_once_with(str(target.resolve()))
+
 
 if __name__ == '__main__':
     unittest.main()

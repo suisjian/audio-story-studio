@@ -15,7 +15,10 @@ The id is path-safe (usable in asr_<id>.json) and stable for a given path.
 
 import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -251,3 +254,27 @@ def chickenrice_model(settings: dict[str, Any] | None = None) -> dict[str, Any] 
 def public_models(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Model choices for the settings UI (paths are useful for the advanced hint)."""
     return discover_models(settings)
+
+
+def open_models_folder(settings: dict[str, Any] | None = None) -> tuple[bool, str]:
+    """Create (if needed) and open the ASR models folder in the OS file manager.
+
+    Returns (ok, path_or_error).  The folder is the app's models folder beside
+    data/ (or the legacy custom_models_dir override when set).
+    """
+    p = models_dir(settings).expanduser()
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        p = p.resolve()
+    except Exception as e:
+        return False, f'无法创建模型文件夹: {e}'
+    try:
+        if os.name == 'nt':
+            os.startfile(str(p))  # type: ignore[attr-defined]
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', str(p)])
+        else:
+            subprocess.Popen(['xdg-open', str(p)])
+        return True, str(p)
+    except Exception as e:
+        return False, f'无法打开模型文件夹: {e}'

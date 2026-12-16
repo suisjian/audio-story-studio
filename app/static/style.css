@@ -382,3 +382,9 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .vram-hint b { color: #2f4a3a; }
 .vram-warn { margin-top: 6px; padding: 6px 9px; border-radius: 6px; background: #fff3e5; color: #8a4a12; border: 1px solid #f0cfa6; line-height: 1.55; }
 .vram-ok { margin-top: 6px; padding: 6px 9px; border-radius: 6px; background: #edf7ef; color: #2f6b42; border: 1px solid #b9dcc3; line-height: 1.55; }
+
+
+/* ASR 模型文件夹：只读路径 + 打开文件夹按钮 */
+.model-folder-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.model-folder-path { flex: 1 1 320px; min-width: 200px; padding: 8px 10px; border: 1px solid #e2dccb; border-radius: 8px; background: #fbfaf5; font-size: 12px; color: #3d382c; word-break: break-all; user-select: all; }
+.model-folder-row .btn { white-space: nowrap; }

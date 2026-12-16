@@ -146,6 +146,14 @@ def put_settings(payload: dict[str, Any] = Body(...)):
     return _settings_payload(s)
 
 
+@app.post('/api/open-models-dir')
+def open_models_dir():
+    ok, info = asr_models.open_models_folder(config.load_settings())
+    if not ok:
+        raise HTTPException(500, info)
+    return {'ok': True, 'path': info}
+
+
 @app.post('/api/pick-folder')
 def pick_folder():
     try:
