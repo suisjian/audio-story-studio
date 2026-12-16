@@ -987,9 +987,9 @@
     var models = (s && s.asr_models) || [];
     if (!models.length) models = [{id: 'qwen3', label: 'Qwen3-ASR 1.7B'}, {id: 'whisper', label: 'Whisper large-v3'}];
     function opt(m) {
-      var mb = Number(m.vram_mb);
-      var extra = (m.vram_mb != null) ? (' · 显存需求约 ' + (mb / 1024).toFixed(1) + ' GB') : '';
-      return '<option value="' + esc(m.id) + '">' + esc((m.label || m.id) + extra + (m.custom ? '（自定义）' : '')) + '</option>';
+      // Model options show only names; VRAM suitability is judged dynamically below
+      // against the GPU detected on this computer.
+      return '<option value="' + esc(m.id) + '">' + esc((m.label || m.id) + (m.custom ? '（自定义）' : '')) + '</option>';
     }
     var ph = byId('setPrimary'), sh = byId('setSecondary');
     ph.innerHTML = models.map(opt).join('');
@@ -1013,21 +1013,45 @@
   }
 
   function updateVramHint() {
-    var box = byId('asrVramGuide');
+    var box = byId('asrVramHint');
     if (!box) return;
     var s = state.settings || {};
     var models = s.asr_models || [];
-    if (!models.length) {
-      box.innerHTML = '<div class="hint">还没有识别到模型。把模型放进“ASR 模型文件夹”后点“重新识别模型”。</div>';
-      return;
+    var map = {};
+    models.forEach(function (m) { map[m.id] = m; });
+    var ids = [byId('setPrimary').value, byId('setSecondary').value].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    var vals = ids.map(function (id) {
+      var mi = map[id];
+      if (!mi || mi.vram_mb == null) return null;
+      return { label: mi.label || id, mb: Number(mi.vram_mb) };
+    }).filter(function (x) { return x != null; });
+    var peakItem = vals.length ? vals.reduce(function (a, b) { return a.mb >= b.mb ? a : b; }) : null;
+    var peak = peakItem ? peakItem.mb : null;
+    var gpu = s.asr_preflight && s.asr_preflight.gpu;
+    var devMode = byId('setAsrDevice').value || 'auto';
+    var h = '';
+    if (gpu) {
+      h += '检测到显卡：<b>' + esc(gpu.name) + '</b> · 总显存 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB。';
+      if (peakItem) {
+        h += ' 所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（' + esc(peakItem.label) + '；主/校验 ASR 先后加载，不会同时占满）。';
+      } else if (ids.length) {
+        h += ' 所选模型暂无显存估算，无法自动判断是否合适。';
+      }
+      h += '<br>设备：' + (devMode === 'auto' ? '自动（有 CUDA 用显存，否则 CPU）' : (devMode === 'cuda' ? 'CUDA 显存（无 CUDA/显存不足会报错）' : 'CPU（人工指定，慢）')) + '。';
+      if (devMode !== 'cpu') {
+        var warns = [];
+        if (peak != null && gpu.total_mb && peak > gpu.total_mb * 0.9) warns.push('所选模型预估约 ' + (peak / 1024).toFixed(1) + ' GB，超过本机总显存的 90%，可能显存不足（OOM）。建议换更小的模型，或把 faster-whisper / CT2 精度档设为 int8 系列。');
+        if (peak != null && peak > gpu.free_mb - 512) warns.push('当前空闲显存（' + (gpu.free_mb / 1024).toFixed(1) + ' GB）小于“模型预估 ' + (peak / 1024).toFixed(1) + ' GB + 512 MB 余量”。请先关闭占显存的程序，或换更小的模型。');
+        if (warns.length) h += '<div class="vram-warn">⚠ ' + esc(warns.join(' ')) + '</div>';
+        else if (peak != null) h += '<div class="vram-ok">✓ 所选模型适合本机显存（预估约 ' + (peak / 1024).toFixed(1) + ' GB，当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB）。</div>';
+      }
+    } else {
+      h = '未检测到 NVIDIA 显卡 / nvidia-smi。“自动”设备模式会用 CPU（很慢）；显式选 CUDA 会报错。无法根据显存判断模型是否合适。';
+      if (devMode === 'auto' || devMode === 'cuda') h += ' 如果本机有 NVIDIA 显卡，请确认已安装显卡驱动（nvidia-smi 可用）后重新打开设置。';
     }
-    var h = '<div class="vram-guide-title">模型显存需求参考 <span class="muted small">（已按本机 RTX 5080 实测峰值校准；实际占用会因精度档、音频长度和显卡略有浮动）</span></div><ul class="vram-guide-list">';
-    models.forEach(function (m) {
-      var need = (m.vram_mb != null) ? ('约 <b>' + (Number(m.vram_mb) / 1024).toFixed(1) + ' GB</b>') : '未知';
-      h += '<li><span class="vram-model-name">' + esc(m.label || m.id) + '</span><span class="vram-model-need">' + need + '</span></li>';
-    });
-    h += '</ul>';
-    h += '<div class="hint">实测参考（RTX 5080，20 秒样本，默认参数）：<b>Whisper large-v3 / large-v2（.pt，openai-whisper）约 11–12 GB</b>；Whisper large-v3-turbo 约 5.5 GB；Qwen3-ASR 1.7B（含 ForcedAligner）约 7 GB；海南鸡 v2 CT2 约 4.2 GB。openai-whisper 的 .pt 模型比同体积的 CT2 更吃显存；CT2 / faster-whisper 的 int8 精度档更省显存。建议本机可用显存比所选模型的数值多留 1–2GB；主 ASR 和校验 ASR 是先后加载的，不会同时占满。</div>';
+    if (devMode === 'cpu') {
+      h += '<div class="vram-warn">⚠ 你选择了 CPU：本地 ASR 会使用系统内存（很慢），不使用显存，上面的显存是否合适判断不适用。</div>';
+    }
     box.innerHTML = h;
   }
 

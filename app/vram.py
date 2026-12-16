@@ -196,19 +196,19 @@ def preflight(settings: dict[str, Any], engines: list[str] | None = None) -> dic
     peak = max(estimates) if estimates else None
     if gpu is None:
         warnings.append('未检测到 NVIDIA 显卡 / nvidia-smi。ASR 已禁止静默退回系统内存（CPU）：'
-                        'GPU 加载会直接报错并提示；如确实想用 CPU，请到设置 → 高级里明确选择 CPU。')
+                        'GPU 加载会直接报错并提示；如确实想用 CPU，请到设置 → ① ASR 的“本地 ASR 运行设备”里明确选择 CPU。')
     else:
         total = int(gpu.get('total_mb') or 0)
         free = int(gpu.get('free_mb') or 0)
         if peak is not None and total and peak > total * rules['warn_percent'] / 100.0:
             warnings.append(
                 f'所选模型单次预计约 {peak / 1024:.1f} GB 显存，超过本机显存（{total / 1024:.1f} GB）的 '
-                f'{rules["warn_percent"]:g}%（告警阈值）；可能 OOM。可换轻档模型或调整自定义档位。')
+                f'{rules["warn_percent"]:g}%；可能 OOM。可换更小的模型（如 CT2 int8 精度档或 Whisper turbo）。')
         if peak is not None and peak > free - rules['reserve_mb']:
             warnings.append(
                 f'当前显存空闲约 {free / 1024:.1f} GB，所选模型单次预计约 {peak / 1024:.1f} GB。'
                 f'按预留 {rules["reserve_mb"]:g} MB 判断可能显存不足。请先关掉占显存的软件，'
-                '或降低 Qwen3 显存批大小（qwen_batch_size）/ 换轻档模型。')
+                '或换更小的模型。')
         if len(models) > 1:
             notes.append('两种 ASR 是先后分 worker 加载的，不会同时占满显存；每次加载都会与其它显存占用竞争。')
     return {

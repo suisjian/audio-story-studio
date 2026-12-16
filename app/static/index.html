@@ -208,7 +208,7 @@
           </label>
         </div>
         <div class="form-line"><button class="btn tiny ghost" id="btnRefreshModels" type="button">重新识别模型</button><span class="muted small" id="asrModelHint"></span></div>
-        <div class="vram-guide" id="asrVramGuide"></div>
+        <div class="vram-hint" id="asrVramHint"></div>
         <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可分别选择 Qwen3-ASR、Whisper .pt、faster-whisper/CT2 模型（含海南鸡 v2 直译）。只跑一个 ASR 时把 ASR 次数设为 1。设备“自动”会在有 CUDA 时用显存，没有时用 CPU；显式选 CUDA 则缺 CUDA 会报错而不是静默回退。把模型目录放进 models 文件夹，打开设置会自动识别。注意：<b>海南鸡 v2 直译模型输出的是中文</b>（不是日文原文），不适合当校验 ASR（会与日文原文大量冲突），建议作为单 ASR 或“翻译方式 → 海南鸡 v2”使用。</p>
         <details class="advanced">
           <summary>高级：ASR 模型文件夹与 Python 运行环境</summary>
