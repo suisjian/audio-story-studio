@@ -108,11 +108,11 @@
   var PHASE_LABEL = {
     init: '准备中', scan: '扫描文件夹', probe: '读取元数据', dedupe: '内容去重', ready: '扫描完成',
     prep: '预处理音频', 'asr:whisper': 'Whisper 识别', 'asr:qwen3': 'Qwen3-ASR 识别',
-    consensus: '双 ASR 共识', translate: '翻译字幕', summary: '故事总结',
+    consensus: '双 ASR 共识', translate: '翻译字幕', chickenrice_compare: '字幕校对 · 海南鸡直译对比', summary: '故事总结',
     done: '全部完成', partial: '部分完成', needs_key: '等待 API Key'
   };
   var ENGINE_LABEL = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
-  var STAGE_LABEL = {prep: '准备', consensus: '共识', translate: '翻译', summary: '总结'};
+  var STAGE_LABEL = {prep: '准备', consensus: '共识', translate: '翻译', chickenrice_compare: '直译对比', summary: '总结'};
 
   function engineLabel(id) { return id ? (ENGINE_LABEL[id] || id) : ''; }
 
@@ -135,7 +135,8 @@
     'original.srt': '原文字幕 SRT', 'translated.srt': '中文翻译 SRT', 'bilingual.srt': '双语 SRT',
     'story.md': '故事总结 MD', 'story.json': '故事 JSON', 'translation_qa.json': '翻译 QA',
     'consensus.json': '共识明细 JSON', 'conflicts.json': '冲突清单 JSON', 'prep.json': '预处理记录',
-    'translation.json': '译文 JSON', 'asr_whisper.json': 'Whisper 原始结果', 'asr_qwen3.json': 'Qwen3 原始结果'
+    'translation.json': '译文 JSON', 'translation_compare.json': '字幕校对对照 JSON',
+    'asr_whisper.json': 'Whisper 原始结果', 'asr_qwen3.json': 'Qwen3 原始结果'
   };
   var OUTPUT_ORDER = ['original.srt', 'translated.srt', 'bilingual.srt', 'story.md', 'story.json',
     'translation_qa.json', 'consensus.json', 'conflicts.json', 'translation.json', 'prep.json',
@@ -168,7 +169,7 @@
     var st = g.stages || {};
     var names = ['prep'];
     Object.keys(st).filter(function (k) { return k.indexOf('asr:') === 0; }).sort().forEach(function (k) { names.push(k); });
-    ['consensus', 'translate', 'summary'].forEach(function (k) { if (k in st) names.push(k); });
+    ['consensus', 'translate', 'chickenrice_compare', 'summary'].forEach(function (k) { if (k in st) names.push(k); });
     var html = '<div class="stage">';
     for (var i = 0; i < names.length; i++) {
       var n = names[i];
@@ -682,6 +683,37 @@
     return h;
   }
 
+  function translationCompareHtml(d) {
+    var cmp = d.translation_compare;
+    if (!cmp || !cmp.items) return '';
+    var items = cmp.items || [];
+    var st = cmp.stats || {};
+    var h = '<div class="gd-block" id="translationCompare"><h3>字幕校对 · 原文 / 翻译字幕 / 海南鸡 v2 直译</h3>';
+    h += '<div class="hint">这一块保留三行对照：<b>原文字幕</b>（ASR 识别）、<b>翻译字幕</b>（' +
+      esc(cmp.translated_provider || '文本翻译') + '）、<b>海南鸡 v2 直译</b>（音频直接输出中文）。<br>' +
+      '⚠ <b>海南鸡 v2 只生成中文直译，不生成原文</b>；原文一栏来自 ASR 的日文字幕。相似度仅供校对参考（低于 ' +
+      Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度）。</div>';
+    h += '<div class="compare-toolbar"><b>' + esc(st.total || items.length) + '</b> 条 · 低相似度 <b>' + esc(st.low_similarity || 0) +
+      '</b> 条 <label class="compare-filter"><input type="checkbox" id="chkCompareDiffOnly"> 只看低相似度差异</label></div>';
+    h += '<div class="compare-list">';
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var sim = it.similarity == null ? '—' : (Math.round(Number(it.similarity) * 100) + '%');
+      h += '<div class="compare-card' + (it.different ? ' diff' : '') + '" data-diff="' + (it.different ? '1' : '0') + '">' +
+        '<div class="compare-head"><span class="time">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) + '</span>' +
+        '<span class="tag">#' + esc(it.id) + '</span>' +
+        '<span class="tag' + (it.different ? ' red' : ' green') + '">相似度 ' + esc(sim) + (it.different ? ' · 低相似度' : '') + '</span></div>' +
+        '<div class="compare-grid">' +
+        '<div class="compare-cell"><div class="compare-label">原文字幕（ASR）</div><div class="compare-text">' + esc(it.original || '（空）') + '</div></div>' +
+        '<div class="compare-cell"><div class="compare-label">翻译字幕</div><div class="compare-text">' + esc(it.translated || '（空）') + '</div></div>' +
+        '<div class="compare-cell chickenrice"><div class="compare-label">海南鸡 v2 直译 <span class="tag orange">此模型不生成原文</span></div>' +
+        '<div class="compare-text">' + esc(it.chickenrice || '（空）') + '</div></div>' +
+        '</div></div>';
+    }
+    h += '</div></div>';
+    return h;
+  }
+
   function renderGroupDetail() {
     var el = byId('groupDetail');
     if (!state.detail) {
@@ -717,6 +749,7 @@
       '<span class="muted small">写为 &lt;同名&gt;.original.srt / &lt;同名&gt;.zh.srt / &lt;同名&gt;.bilingual.srt</span></div></div>';
     h += '<div class="gd-block"><h3>故事总结</h3>' + storyHtml(d.story) + '</div>';
     h += conflictSection(d);
+    h += translationCompareHtml(d);
 
     if (d.translation_qa) {
       var qa = d.translation_qa;
@@ -955,8 +988,7 @@
     if (!models.length) models = [{id: 'qwen3', label: 'Qwen3-ASR 1.7B'}, {id: 'whisper', label: 'Whisper large-v3'}];
     function opt(m) {
       var mb = Number(m.vram_mb);
-      var tier = m.vram_tier ? (' · ' + m.vram_tier) : '';
-      var extra = (m.vram_mb != null) ? (' · 约 ' + (mb / 1024).toFixed(1) + ' GB 显存' + tier) : tier;
+      var extra = (m.vram_mb != null) ? (' · 显存需求约 ' + (mb / 1024).toFixed(1) + ' GB') : '';
       return '<option value="' + esc(m.id) + '">' + esc((m.label || m.id) + extra + (m.custom ? '（自定义）' : '')) + '</option>';
     }
     var ph = byId('setPrimary'), sh = byId('setSecondary');
@@ -980,55 +1012,6 @@
     else hint.textContent = '把 Whisper .pt 或 Qwen3-ASR 模型目录放进 models 文件夹后点“刷新自定义模型”。';
   }
 
-  function _numOr(v, fb) { var n = Number(v); return isFinite(n) ? n : fb; }
-
-  function tierRulesFromInputs() {
-    var s = state.settings || {};
-    var light = _numOr(byId('setTierLight').value, _numOr(s.asr_tier_light_mb, 4500) / 1024);
-    var medium = _numOr(byId('setTierMedium').value, _numOr(s.asr_tier_medium_mb, 8000) / 1024);
-    if (!(light > 0)) light = 4.5;
-    if (!(medium > 0)) medium = 8;
-    if (medium < light) medium = light;
-    var pct = Math.max(1, Math.min(100, _numOr(byId('setVramWarn').value, _numOr(s.asr_vram_warn_percent, 90))));
-    var reserve = Math.max(0, _numOr(byId('setVramReserve').value, _numOr(s.asr_vram_reserve_mb, 512)));
-    return {light_mb: light * 1024, medium_mb: medium * 1024, warn_percent: pct, reserve_mb: reserve};
-  }
-
-  function tierEditorOverrides() {
-    var out = {};
-    var el = byId('asrTierEditor');
-    if (!el) return out;
-    Array.prototype.forEach.call(el.querySelectorAll('tr[data-tier-id]'), function (tr) {
-      var inp = tr.querySelector('.tier-vram');
-      var n = Number(inp && inp.value);
-      if (isFinite(n) && n > 0) out[tr.dataset.tierId] = n;
-    });
-    return out;
-  }
-
-  function renderTierEditor(s) {
-    var el = byId('asrTierEditor');
-    if (!el) return;
-    var models = (s && s.asr_models) || [];
-    var ov = (s && s.asr_model_vram_overrides) || {};
-    var labels = (s && s.asr_model_tier_labels) || {};
-    var html = '<table><thead><tr><th>模型</th><th>自动估算</th><th>自定显存（MB）</th><th>自定档位名</th></tr></thead><tbody>';
-    models.forEach(function (m) {
-      var auto = (m.vram_auto_mb != null ? m.vram_auto_mb : m.vram_mb);
-      var autoText = (auto != null) ? ((Number(auto) / 1024).toFixed(1) + ' GB') : '—';
-      var ovVal = (ov[m.id] != null) ? String(ov[m.id]) : '';
-      var labVal = labels[m.id] || '';
-      html += '<tr data-tier-id="' + esc(m.id) + '">' +
-        '<td>' + esc(m.label || m.id) + '</td>' +
-        '<td>' + esc(autoText) + '</td>' +
-        '<td><input class="tier-vram" type="number" min="1" step="64" placeholder="' + esc(auto != null ? String(Math.round(Number(auto))) : '') + '" value="' + esc(ovVal) + '"></td>' +
-        '<td><input class="tier-label" type="text" placeholder="' + esc(m.vram_tier || '') + '" value="' + esc(labVal) + '"></td>' +
-        '</tr>';
-    });
-    html += '</tbody></table>';
-    el.innerHTML = html;
-  }
-
   function updateVramHint() {
     var box = byId('asrVramHint');
     if (!box) return;
@@ -1039,28 +1022,24 @@
     var ids = [byId('setPrimary').value, byId('setSecondary').value].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
     var savedBs = Number(s.qwen_batch_size) || 4;
     var bs = Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || savedBs));
-    var overrides = tierEditorOverrides();
     var vals = ids.map(function (id) {
       var mi = map[id];
-      if (!mi) return null;
-      if (overrides[id] != null) return Number(overrides[id]);
-      if (mi.vram_mb == null) return null;
+      if (!mi || mi.vram_mb == null) return null;
       var v = Number(mi.vram_mb);
       if (mi.backend === 'qwen3') v += (bs - savedBs) * 160;
       return v;
     }).filter(function (x) { return x != null; });
     var peak = vals.length ? Math.max.apply(null, vals) : null;
     var gpu = s.asr_preflight && s.asr_preflight.gpu;
-    var rules = tierRulesFromInputs();
     var h = '';
     if (gpu) {
-      h += '显存：<b>' + esc(gpu.name) + '</b> · 总 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB';
-      if (peak != null) h += '；当前所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（先后加载，不会同时占满）。';
+      h += '显卡：<b>' + esc(gpu.name) + '</b> · 总 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB';
+      if (peak != null) h += '；所选模型显存需求约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（按模型大小估算，两个模型先后运行不会同时占满）。';
       var devMode = byId('setAsrDevice').value || 'auto';
       h += ' 设备：' + (devMode === 'auto' ? '自动（有 CUDA 用显存，否则 CPU）' : (devMode === 'cuda' ? 'CUDA 显存（无 CUDA/显存不足会报错）' : 'CPU（人工指定，慢）')) + '。';
       var warns = [];
-      if (peak != null && gpu.total_mb && peak > gpu.total_mb * rules.warn_percent / 100) warns.push('所选模型估算超过本机显存的 ' + rules.warn_percent + '%（自定义告警阈值），可能 OOM；请改用轻档模型或调整档位。');
-      if (peak != null && peak > gpu.free_mb - rules.reserve_mb) warns.push('当前空闲显存小于“预估峰值 + 自定义预留 ' + rules.reserve_mb + ' MB”，请先关闭占显存程序或降低 qwen_batch_size。');
+      if (peak != null && gpu.total_mb && peak > gpu.total_mb * 0.9) warns.push('所选模型显存需求超过本机显存的 90%，可能显存不足（OOM）；可换更小的模型。');
+      if (peak != null && peak > gpu.free_mb - 512) warns.push('当前空闲显存小于“显存需求 + 512 MB”，请先关闭占显存程序，或降低 Qwen3 批大小 / 换更小的模型。');
       if (warns.length) h += '<div class="vram-warn">⚠ ' + esc(warns.join(' ')) + '</div>';
     } else {
       h = '未检测到 NVIDIA 显卡 / nvidia-smi：“自动”设备模式会用 CPU（很慢）；显式选 CUDA 会报错。';
@@ -1108,7 +1087,6 @@
       byId('setPrimary').value = ids.indexOf(p) >= 0 ? p : (s.primary_engine || ids[0] || 'qwen3');
       byId('setSecondary').value = (q === '' || ids.indexOf(q) >= 0) ? q : (s.secondary_engine || '');
       fillChickenriceSelect(s);
-      renderTierEditor(s);
       updateAsrModelHint(s);
       updateVramHint();
       toast('已刷新模型列表');
@@ -1124,17 +1102,11 @@
     byId('setLang').value = s.source_language || 'ja';
     byId('setAsrPython').value = s.asr_python || '';
     byId('setBootstrap').value = (s.asr_bootstrap_paths || []).join('\n');
-    byId('setWhisperPath').value = s.whisper_model_path || '';
-    byId('setQwenDir').value = s.qwen_asr_dir || '';
-    byId('setAlignerDir').value = s.qwen_aligner_dir || '';
     byId('setModelsDir').value = s.custom_models_dir || '';
+    var mdh = byId('asrModelsDirHint'); if (mdh) mdh.textContent = '当前自动识别文件夹：' + (s.asr_models_dir || '(软件 models 文件夹)');
     byId('setAsrDevice').value = s.asr_device || 'auto';
     byId('setFwCompute').value = s.faster_whisper_compute_type || 'auto';
     byId('setQwenBatch').value = String(s.qwen_batch_size || 4);
-    byId('setTierLight').value = String(+(_numOr(s.asr_tier_light_mb, 4500) / 1024).toFixed(2));
-    byId('setTierMedium').value = String(+(_numOr(s.asr_tier_medium_mb, 8000) / 1024).toFixed(2));
-    byId('setVramWarn').value = String(_numOr(s.asr_vram_warn_percent, 90));
-    byId('setVramReserve').value = String(_numOr(s.asr_vram_reserve_mb, 512));
     byId('setFfmpeg').value = s.ffmpeg_path || '';
     byId('setFfprobe').value = s.ffprobe_path || '';
     byId('setApiKey').value = '';
@@ -1142,6 +1114,7 @@
     byId('setAsrCount').value = String(s.asr_count || 2);
     byId('setAsrCompare').checked = s.asr_compare !== false;
     byId('setTranslationProvider').value = s.translation_provider || 'deepseek';
+    byId('setChickenriceCompare').checked = s.chickenrice_compare !== false;
     byId('setDoSummary').checked = s.do_summary !== false;
     byId('setSummaryProvider').value = s.summary_provider || 'inherit';
     byId('setLocalBase').value = s.local_llm_base_url || '';
@@ -1154,7 +1127,6 @@
     byId('customKeyHint').textContent = s.custom_llm_api_key_set ? ('已设置 · ' + s.custom_llm_api_key_hint) : '未设置';
     fillChickenriceSelect(s);
     byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
-    renderTierEditor(s);
     updateAsrModelHint(s);
     updateVramHint();
     syncProviderDetails();
@@ -1178,22 +1150,6 @@
     var sec = secSel || (prim === 'qwen3' ? 'whisper' : 'qwen3');
     var engines = [prim];
     if (engines.indexOf(sec) < 0) engines.push(sec);
-    var tierLightGb = Number(byId('setTierLight').value);
-    var tierMediumGb = Number(byId('setTierMedium').value);
-    if (!(tierLightGb > 0) || !(tierMediumGb > 0)) { toast('档位上限需为大于 0 的数字。'); return; }
-    if (tierMediumGb < tierLightGb) { toast('中档上限需大于或等于轻档上限。'); return; }
-    var vramWarnPct = Math.max(1, Math.min(100, Number(byId('setVramWarn').value) || 90));
-    var vramReserveMb = Math.max(0, Number(byId('setVramReserve').value) || 0);
-    var ov = {}, tl = {};
-    Array.prototype.forEach.call(byId('asrTierEditor').querySelectorAll('tr[data-tier-id]'), function (tr) {
-      var id = tr.dataset.tierId;
-      var vin = tr.querySelector('.tier-vram');
-      var ltin = tr.querySelector('.tier-label');
-      var n = Number(vin && vin.value);
-      if (isFinite(n) && n > 0) ov[id] = Math.round(n);
-      var lab = (ltin && ltin.value || '').trim();
-      if (lab) tl[id] = lab;
-    });
     var payload = {
       deepseek_model: byId('setModel').value.trim(),
       deepseek_base_url: byId('setBaseUrl').value.trim(),
@@ -1203,20 +1159,12 @@
       asr_engines: engines,
       asr_python: byId('setAsrPython').value.trim(),
       asr_bootstrap_paths: byId('setBootstrap').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean),
-      whisper_model_path: byId('setWhisperPath').value.trim(),
-      qwen_asr_dir: byId('setQwenDir').value.trim(),
-      qwen_aligner_dir: byId('setAlignerDir').value.trim(),
       custom_models_dir: byId('setModelsDir').value.trim(),
       asr_device: byId('setAsrDevice').value,
       faster_whisper_compute_type: byId('setFwCompute').value,
       qwen_batch_size: Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || 4)),
       chickenrice_model_id: byId('setChickenriceModel').value || '',
-      asr_tier_light_mb: Math.round(tierLightGb * 1024),
-      asr_tier_medium_mb: Math.round(tierMediumGb * 1024),
-      asr_vram_warn_percent: vramWarnPct,
-      asr_vram_reserve_mb: vramReserveMb,
-      asr_model_vram_overrides: ov,
-      asr_model_tier_labels: tl,
+      chickenrice_compare: !!byId('setChickenriceCompare').checked,
       ffmpeg_path: byId('setFfmpeg').value.trim(),
       ffprobe_path: byId('setFfprobe').value.trim(),
       asr_count: Number(byId('setAsrCount').value) === 1 ? 1 : 2,
@@ -1402,8 +1350,6 @@
     byId('setQwenBatch').addEventListener('input', updateVramHint);
     byId('setAsrDevice').addEventListener('change', updateVramHint);
     byId('setFwCompute').addEventListener('change', updateVramHint);
-    ['setTierLight', 'setTierMedium', 'setVramWarn', 'setVramReserve'].forEach(function (id) { byId(id).addEventListener('input', updateVramHint); });
-    byId('asrTierEditor').addEventListener('input', updateVramHint);
     byId('btnRefreshModels').addEventListener('click', refreshModelsOnly);
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
@@ -1544,6 +1490,12 @@
       var item = b.closest('.conflict-item');
       if (!item) return;
       resolveConflict(item.dataset.unit, b.dataset.resolveChoice, item);
+    });
+    byId('groupDetail').addEventListener('change', function (e) {
+      if (!e.target || e.target.id !== 'chkCompareDiffOnly') return;
+      var on = e.target.checked;
+      var cards = byId('groupDetail').querySelectorAll('#translationCompare .compare-card');
+      for (var i = 0; i < cards.length; i++) cards[i].style.display = (on && cards[i].dataset.diff !== '1') ? 'none' : '';
     });
     byId('btnProcess').addEventListener('click', async function () {
       try {

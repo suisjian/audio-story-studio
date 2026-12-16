@@ -176,3 +176,60 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any], audio_p
     if progress:
         progress(1, 1)
     return aligned
+
+
+def build_translation_compare(cues: list[dict[str, Any]], translated: list[dict[str, Any]],
+                              direct: list[dict[str, Any]], *, translated_provider: str = '',
+                              direct_model: str = '', threshold: float = 0.5) -> dict[str, Any]:
+    """Compare the text translation with ChickenRice's direct Chinese translation.
+
+    Returns a JSON-serialisable dict used by the "字幕校对" (proofreading) UI.
+    """
+    import difflib
+    from .consensus import normalize_for_match
+
+    n = len(cues)
+    items: list[dict[str, Any]] = []
+    flagged = 0
+    for i in range(n):
+        c = cues[i] if i < len(cues) else {}
+        tr = translated[i] if i < len(translated) else {}
+        dr = direct[i] if i < len(direct) else {}
+        ta = str(tr.get('text') or '').strip()
+        da = str(dr.get('text') or '').strip()
+        na = normalize_for_match(ta)
+        nb = normalize_for_match(da)
+        if not na and not nb:
+            sim = 1.0
+        elif not na or not nb:
+            sim = 0.0
+        elif na == nb:
+            sim = 1.0
+        else:
+            sim = round(difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio(), 3)
+        different = sim < float(threshold)
+        if different:
+            flagged += 1
+        items.append({
+            'id': i + 1,
+            'start': c.get('start', 0), 'end': c.get('end', 0),
+            'original': str(c.get('text') or '').strip(),
+            'translated': ta,
+            'chickenrice': da,
+            'similarity': sim,
+            'different': different,
+        })
+    return {
+        'schema': 1,
+        'threshold': float(threshold),
+        'translated_provider': translated_provider,
+        'direct_model': direct_model,
+        'stats': {'total': n, 'low_similarity': flagged},
+        'items': items,
+    }
+
+
+def save_translation_compare(group_dir: str | Path, payload: dict[str, Any]) -> Path:
+    p = Path(group_dir) / 'translation_compare.json'
+    p.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    return p

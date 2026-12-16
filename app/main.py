@@ -56,12 +56,10 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     out = config.public_settings(s)
     models = asr_models.discover_models(s)
     for m in models:
-        m['vram_auto_mb'] = vram.estimate_model_vram(m['id'], s)
-        m['vram_mb'] = vram.effective_vram_mb(m['id'], s)
-        m['vram_tier'] = vram.tier_label_for(m['id'], m['vram_mb'], s)
+        # 只显示按模型大小估算的显存需求（没有档位选择/自定义档位）
+        m['vram_mb'] = vram.estimate_model_vram(m['id'], s)
     out['asr_models'] = models
     out['asr_models_dir'] = str(asr_models.models_dir(s))
-    out['asr_tier_rules'] = vram.tier_rules(s)
     out['asr_preflight'] = vram.preflight(s)
     out['chickenrice_models'] = [{'id': m['id'], 'label': m.get('label') or m['id'], 'path': m.get('path')}
                                   for m in asr_models.chickenrice_models(s)]
@@ -404,6 +402,9 @@ def get_group(bid: str, gid: str):
         tp = gd / 'translation.json'
         if tp.exists():
             out['translation_items'] = json.loads(tp.read_text(encoding='utf-8')).get('items', [])
+        xp = gd / 'translation_compare.json'
+        if xp.exists():
+            out['translation_compare'] = json.loads(xp.read_text(encoding='utf-8'))
     except Exception:
         pass
     return out
@@ -501,18 +502,18 @@ def set_batch_options(bid: str, payload: dict[str, Any] = Body(...)):
         stages = g.setdefault('stages', {})
         names: list[str] = []
         if level == 'asr':
-            for k in ('consensus', 'conflict_translate', 'translate', 'summary'):
+            for k in ('consensus', 'conflict_translate', 'translate', 'summary', 'chickenrice_compare'):
                 stages.pop(k, None)
             names = ['consensus.json', 'conflicts.json', 'original.srt', 'translated.srt', 'bilingual.srt',
-                     'translation.json', 'translation_qa.json', 'story.json', 'story.md']
+                     'translation.json', 'translation_qa.json', 'translation_compare.json', 'story.json', 'story.md']
             g['stats'] = {}
             g['conflict_count'] = 0
             g['agreement_rate'] = None
         elif level == 'translate':
-            for k in ('conflict_translate', 'translate', 'summary'):
+            for k in ('conflict_translate', 'translate', 'summary', 'chickenrice_compare'):
                 stages.pop(k, None)
             names = ['translated.srt', 'bilingual.srt', 'translation.json', 'translation_qa.json',
-                     'story.json', 'story.md']
+                     'translation_compare.json', 'story.json', 'story.md']
             g.get('stats', {}).pop('translation', None)
             # force translating candidate conflicts again with the new provider
             cp = gd / 'consensus.json'

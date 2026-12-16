@@ -1,6 +1,6 @@
 import unittest
 
-from app.chickenrice_translate import align_translation_segments
+from app.chickenrice_translate import align_translation_segments, build_translation_compare
 
 
 class ChickenRiceAlignTests(unittest.TestCase):
@@ -26,6 +26,30 @@ class ChickenRiceAlignTests(unittest.TestCase):
         segs = [{'start': 0, 'end': 2, 'text': '近邻'}]
         out = align_translation_segments(cues, segs)
         self.assertEqual(out[0]['text'], '近邻')
+
+
+class TranslationCompareTests(unittest.TestCase):
+    def test_build_translation_compare_flags_low_similarity(self):
+        cues = [{'start': 0, 'end': 2, 'text': 'こんにちは'}, {'start': 2, 'end': 4, 'text': 'さようなら'}]
+        translated = [{'text': '你好'}, {'text': '再见'}]
+        direct = [{'text': '您好'}, {'text': '再见'}]
+        out = build_translation_compare(cues, translated, direct, translated_provider='DeepSeek',
+                                        direct_model='海南鸡 v2', threshold=0.6)
+        self.assertEqual(out['stats']['total'], 2)
+        self.assertEqual(out['stats']['low_similarity'], 1)
+        self.assertTrue(out['items'][0]['different'])
+        self.assertFalse(out['items'][1]['different'])
+        self.assertEqual(out['items'][1]['similarity'], 1.0)
+        self.assertEqual(out['items'][0]['original'], 'こんにちは')
+        self.assertEqual(out['direct_model'], '海南鸡 v2')
+        self.assertEqual(out['translated_provider'], 'DeepSeek')
+
+    def test_build_translation_compare_handles_empty_and_threshold(self):
+        cues = [{'start': 0, 'end': 1, 'text': 'a'}, {'start': 1, 'end': 2, 'text': 'b'}]
+        out = build_translation_compare(cues, [{'text': ''}, {'text': '你好'}], [{'text': ''}, {'text': ''}], threshold=0.5)
+        self.assertEqual(out['items'][0]['similarity'], 1.0)
+        self.assertEqual(out['items'][1]['similarity'], 0.0)
+        self.assertEqual(out['stats']['low_similarity'], 1)
 
 
 if __name__ == '__main__':

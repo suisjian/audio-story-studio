@@ -133,5 +133,19 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertGreater(est, 900)
 
 
+    def test_aligner_auto_detected_from_models_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._make_tree(root)
+            settings = {'qwen_asr_dir': str(root / 'missing-qwen'), 'whisper_model_path': str(root / 'missing.pt'),
+                        'custom_models_dir': str(root), 'qwen_aligner_dir': ''}
+            models = asr_models.discover_models(settings)
+            q = next(m for m in models if m['id'] == 'qwen3')
+            self.assertTrue(q['aligner'])
+            self.assertIn('ForcedAligner', q['aligner'])
+            cq = next(m for m in models if m.get('custom') and m['backend'] == 'qwen3')
+            self.assertEqual(cq['aligner'], q['aligner'])
+
+
 if __name__ == '__main__':
     unittest.main()

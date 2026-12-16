@@ -67,6 +67,18 @@ def _is_qwen3_asr_dir(path: Path) -> bool:
     return mt == 'qwen3_asr'
 
 
+def _is_qwen3_aligner_dir(path: Path) -> bool:
+    try:
+        data = json.loads((path / 'config.json').read_text(encoding='utf-8'))
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    thinker = data.get('thinker_config') if isinstance(data.get('thinker_config'), dict) else {}
+    mt = str(thinker.get('model_type') or data.get('model_type') or '').lower()
+    return mt == 'qwen3_forced_aligner'
+
+
 def discover_models(settings: dict[str, Any] | None = None,
                     models_dir_override: str | Path | None = None) -> list[dict[str, Any]]:
     """Return built-in choices first, then models discovered in the models folder."""
@@ -77,6 +89,26 @@ def discover_models(settings: dict[str, Any] | None = None,
         qp = default_models_dir() / 'Qwen3-ASR-1.7B'
         qwen_path = str(qp) if qp.exists() else ''
     aligner = str(s.get('qwen_aligner_dir') or '').strip()
+
+    md = Path(models_dir_override) if models_dir_override is not None else models_dir(s)
+    try:
+        exists = md.is_dir()
+    except OSError:
+        exists = False
+    try:
+        configs = sorted(md.rglob('config.json')) if exists else []
+    except OSError:
+        configs = []
+    # 自动配套 ForcedAligner：无需再单独填路径。如果设置里旧的路径失效，
+    # 就在模型文件夹里找 thinker_config.model_type == qwen3_forced_aligner 的目录。
+    if not aligner or not Path(aligner).exists():
+        for cp in configs:
+            try:
+                if cp.is_file() and _is_qwen3_aligner_dir(cp.parent):
+                    aligner = str(cp.parent.resolve())
+                    break
+            except Exception:
+                continue
 
     out: list[dict[str, Any]] = [
         {
@@ -93,20 +125,11 @@ def discover_models(settings: dict[str, Any] | None = None,
         if v:
             seen.add(_norm(v))
 
-    md = Path(models_dir_override) if models_dir_override is not None else models_dir(s)
-    try:
-        exists = md.is_dir()
-    except OSError:
-        exists = False
     if not exists:
         return out
 
     # Qwen3-ASR model directories. ForcedAligner has thinker_config.model_type
     # qwen3_forced_aligner and is deliberately excluded.
-    try:
-        configs = sorted(md.rglob('config.json'))
-    except OSError:
-        configs = []
     for cp in configs:
         try:
             if not cp.is_file():

@@ -601,6 +601,58 @@ def _process_batch(bid: str) -> None:
                 _mark_group_failed(g, f'冲突候选翻译失败: {e}')
                 store.save(batch)
 
+    # -------- Stage 4c: translation-level proofreading (ChickenRice v2 direct) --------
+    # Option A: when the normal text translation used an LLM provider, also run
+    # the ChickenRice direct model on the audio and show both Chinese outputs
+    # next to the original Japanese cue in the "字幕校对" section.
+    cr_compare_model = asr_models.chickenrice_model(settings)
+    do_cr_compare = (bool(settings.get('chickenrice_compare', True))
+                     and trans_provider in ('deepseek', 'custom', 'local')
+                     and cr_compare_model is not None)
+    if (bool(settings.get('chickenrice_compare', True))
+            and trans_provider in ('deepseek', 'custom', 'local') and cr_compare_model is None):
+        store.log(bid, '海南鸡 v2 直译对比已开启，但没有发现海南鸡 v2 模型，跳过翻译层对比。')
+    if do_cr_compare:
+        cmp_threshold = float(settings.get('translation_compare_threshold') or 0.5)
+        for gi, g in enumerate(groups, 1):
+            if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
+                continue
+            if g.get('stages', {}).get('translate') != 'done':
+                continue
+            if g.get('stages', {}).get('chickenrice_compare') == 'done':
+                continue
+            gd = store.group_dir(bid, g['id'])
+            try:
+                _set_progress(batch, 'chickenrice_compare', gi - 1, len(groups),
+                              f'字幕校对 · 海南鸡 v2 直译对比 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+                orig_cues = parse_srt((gd / 'original.srt').read_text(encoding='utf-8'))
+                tr_items = json.loads((gd / 'translation.json').read_text(encoding='utf-8')).get('items', [])
+                if len(tr_items) != len(orig_cues):
+                    # Fall back to parsing translated.srt if translation.json is older.
+                    tr_items = parse_srt((gd / 'translated.srt').read_text(encoding='utf-8'))
+                _audio = gd / 'prepared.wav'
+                if not _audio.exists():
+                    _audio = Path(g['representative'].get('path') or '')
+                direct = chickenrice_translate.translate_cues(
+                    orig_cues, settings, str(_audio),
+                    progress=lambda a, b, gi=gi: _set_progress(
+                        batch, 'chickenrice_compare', gi - 1, len(groups),
+                        f'字幕校对 · 海南鸡 v2 直译对比 {gi}/{len(groups)}'),
+                    log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
+                cmp_payload = chickenrice_translate.build_translation_compare(
+                    orig_cues, tr_items, direct,
+                    translated_provider=provider_label(trans_provider),
+                    direct_model=str(cr_compare_model.get('label') or cr_compare_model.get('id') or ''),
+                    threshold=cmp_threshold)
+                chickenrice_translate.save_translation_compare(gd, cmp_payload)
+                g.setdefault('stages', {})['chickenrice_compare'] = 'done'
+                store.save(batch)
+                st = cmp_payload.get('stats', {})
+                store.log(bid, f'{g["id"]}: 海南鸡 v2 直译对比完成（低相似度 {st.get("low_similarity", 0)}/{st.get("total", 0)} 条）')
+            except Exception as e:
+                store.log(bid, f'{g["id"]}: 海南鸡 v2 直译对比失败（不影响翻译结果）: {e}')
+                store.save(batch)
+
     # -------- Stage 5: summary --------
     def _pending_summary(g: dict[str, Any]) -> bool:
         if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
