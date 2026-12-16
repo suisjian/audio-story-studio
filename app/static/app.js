@@ -1021,13 +1021,13 @@
       box.innerHTML = '<div class="hint">还没有识别到模型。把模型放进“ASR 模型文件夹”后点“重新识别模型”。</div>';
       return;
     }
-    var h = '<div class="vram-guide-title">模型显存需求参考 <span class="muted small">（按模型文件大小估算；实际占用会因精度档、音频长度和显卡略有浮动）</span></div><ul class="vram-guide-list">';
+    var h = '<div class="vram-guide-title">模型显存需求参考 <span class="muted small">（已按本机 RTX 5080 实测峰值校准；实际占用会因精度档、音频长度和显卡略有浮动）</span></div><ul class="vram-guide-list">';
     models.forEach(function (m) {
       var need = (m.vram_mb != null) ? ('约 <b>' + (Number(m.vram_mb) / 1024).toFixed(1) + ' GB</b>') : '未知';
       h += '<li><span class="vram-model-name">' + esc(m.label || m.id) + '</span><span class="vram-model-need">' + need + '</span></li>';
     });
     h += '</ul>';
-    h += '<div class="hint">一般经验：Whisper 模型越大越吃显存（tiny/base &lt; small &lt; medium &lt; large）；Qwen3-ASR 1.7B 通常需要 8GB 左右；CT2 / faster-whisper 的 int8 精度档更省显存。建议本机可用显存比所选模型的数值多留 1–2GB；主 ASR 和校验 ASR 是先后加载的，不会同时占满。</div>';
+    h += '<div class="hint">实测参考（RTX 5080，20 秒样本，默认参数）：<b>Whisper large-v3 / large-v2（.pt，openai-whisper）约 11–12 GB</b>；Whisper large-v3-turbo 约 5.5 GB；Qwen3-ASR 1.7B（含 ForcedAligner）约 7 GB；海南鸡 v2 CT2 约 4.2 GB。openai-whisper 的 .pt 模型比同体积的 CT2 更吃显存；CT2 / faster-whisper 的 int8 精度档更省显存。建议本机可用显存比所选模型的数值多留 1–2GB；主 ASR 和校验 ASR 是先后加载的，不会同时占满。</div>';
     box.innerHTML = h;
   }
 

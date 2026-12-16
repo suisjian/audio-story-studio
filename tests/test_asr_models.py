@@ -146,6 +146,25 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             cq = next(m for m in models if m.get('custom') and m['backend'] == 'qwen3')
             self.assertEqual(cq['aligner'], q['aligner'])
 
+    def test_vram_estimate_is_calibrated_to_measured_peaks(self):
+        # openai-whisper (.pt) uses PyTorch CUDA context + decoder buffers; measured
+        # peaks on RTX 5080 were ~11.7 GB for large-v2/v3 and ~5.6 GB for turbo,
+        # far above the old weight-size-only estimate (~3.9 / 2.5 GB).
+        from app import vram as vram_mod
+        with patch.object(asr_models, 'get_model', return_value={'backend': 'whisper', 'path': 'large-v3.pt'}), \
+                patch.object(vram_mod, '_file_mb', return_value=2944.0):
+            self.assertGreater(vram.estimate_model_vram('whisper', {}), 11000)
+        with patch.object(asr_models, 'get_model', return_value={'backend': 'whisper', 'path': 'large-v3-turbo.pt'}), \
+                patch.object(vram_mod, '_file_mb', return_value=1543.0):
+            turbo = vram.estimate_model_vram('whisper', {})
+            self.assertGreater(turbo, 5000)
+            self.assertLess(turbo, 6500)
+        with patch.object(asr_models, 'get_model', return_value={'backend': 'faster_whisper', 'path': 'models/ct2'}), \
+                patch.object(vram_mod, '_file_mb', return_value=2944.0):
+            ct2 = vram.estimate_model_vram('fw__ct2', {})
+            self.assertGreater(ct2, 3800)
+            self.assertLess(ct2, 5000)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -70,11 +70,27 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
         return None
     backend = str(m.get('backend') or '')
     if backend == 'whisper':
-        w = _file_mb(m.get('path') or '')
+        path = str(m.get('path') or '')
+        w = _file_mb(path)
         if w <= 0:
             return None
-        # weights + decoder/beam/word-timestamp activations + CUDA context
-        return int(round(w * 1.05 + 900))
+        # openai-whisper (PyTorch) needs much more than its .pt weights: CUDA context,
+        # fp16 conversion + decoder/beam/word-timestamp buffers.  Measured peak
+        # deltas on this app's RTX 5080 (short20.wav, default settings, nvidia-smi
+        # 0.15s polling): large-v2/v3 ~11.7 GB, large-v3-turbo ~5.6 GB.  The old
+        # weight*1.05+900 formula (3.9 / 2.5 GB) underestimated by 2-3x.
+        name = Path(path).name.lower()
+        if 'turbo' in name:
+            return int(round(w * 2.8 + 1300))
+        if 'tiny' in name:
+            return max(1024, int(round(w * 1.5 + 900)))
+        if 'base' in name:
+            return max(1200, int(round(w * 1.5 + 1000)))
+        if 'small' in name:
+            return max(2200, int(round(w * 1.8 + 1300)))
+        if 'medium' in name:
+            return max(4500, int(round(w * 2.2 + 2000)))
+        return int(round(w * 2.7 + 3700))
     if backend == 'faster_whisper':
         p = Path(m.get('path') or '')
         w = _file_mb(p / 'model.bin') if p.name else 0.0
@@ -82,8 +98,9 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
             w = _qwen_weights_mb(p)
         if w <= 0:
             return None
-        # CTranslate2 weights are usually float16 already; add activations + context
-        return int(round(w * 1.05 + 900))
+        # CTranslate2 weights are usually fp16/bf16 already; measured peak delta for
+        # CT2 ChickenRice (2.94 GB model.bin, bfloat16): ~4.2 GB -> weights + ~1.25 GB.
+        return int(round(w * 1.05 + 1250))
     if backend == 'qwen3':
         w = _qwen_weights_mb(m.get('path') or '')
         a = _qwen_weights_mb(settings.get('qwen_aligner_dir') or '') if settings.get('qwen_aligner_dir') else 0.0
@@ -93,7 +110,9 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
             bs = max(1, min(8, int(settings.get('qwen_batch_size') or 4)))
         except Exception:
             bs = 4
-        return int(round((w + a) * 1.02 + 1300 + bs * 160))
+        # Measured peak delta on RTX 5080 (short20.wav): ~6.3-7.1 GB for the
+        # 1.7B ASR + 0.6B ForcedAligner; keep a small safety margin.
+        return int(round((w + a) * 1.02 + 700 + bs * 60))
     return None
 
 

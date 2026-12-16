@@ -72,7 +72,7 @@
 - 之前没有传 device_map，Transformers 默认把约 7GB 权重加载进系统内存，CPU 识别一段 458 秒音频用了 329 秒；CUDA 后 955 秒音频只用 42.8 秒识别（总耗时 56 秒）。
 - 旧版 qwen_device / qwen_batch_size 设置已退出 UI：设备统一由 `asr_device` 控制；Qwen3 批大小固定用默认 4（`qwen_batch_size` 仅作为旧字段兼容保留，不再提供输入框）。
 - 设备由 `asr_device` 统一控制（默认 `auto`：有 CUDA 用显存，没有则 CPU）；也可显式选 `cuda`（无 CUDA/显存不足会明确报错，不静默回退）或 `cpu`。旧的 `qwen_device` / `whisper_device` 字段已不再作为 UI 选项（保留向后兼容）。
-- 模型显存需求提示：设置 → ① ASR 里有一个“模型显存需求参考”列表，列出当前已识别模型按文件大小估算的显存需求（例如本机：Qwen3-ASR 1.7B ≈ 8.1 GB、Whisper large-v3 ≈ 3.9 GB、Whisper large-v2 ≈ 3.9 GB、Whisper large-v3-turbo ≈ 2.5 GB、海南鸡 v2 CT2 ≈ 3.9 GB），并给出常见 Whisper 大小的经验说明，方便选模型。
+- 模型显存需求提示：设置 → ① ASR 里有一个“模型显存需求参考”列表，列出当前已识别模型的显存需求。**这些数值已用本机 RTX 5080 + nvidia-smi 0.15s 采样实测校准**（short20.wav、默认参数、看模型运行期间相对基线的峰值增量）：本机结果 Qwen3-ASR 1.7B（含 ForcedAligner）≈ 7.1 GB、Whisper large-v3（.pt）≈ 11.4 GB、Whisper large-v2（.pt）≈ 11.4 GB、Whisper large-v3-turbo（.pt）≈ 5.5 GB、海南鸡 v2 CT2 ≈ 4.2 GB。⚠ 之前按 `.pt` 文件大小做的估算（large-v3/v2 约 3.9GB）严重偏低：openai-whisper 走 PyTorch，CUDA context + 解码/时间戳缓冲让 large 实际峰值约 11–12GB；同体积的 CT2 只需约 4.2GB。实际占用会随显卡/驱动、精度档、音频长度波动，建议可用显存比列表值多留 1–2GB。
 - **已删除运行时的显卡检测**：不再调用 `nvidia-smi`（设置页不再显示显卡型号/总显存/当前空闲，批次处理时也不再做显存预检或显存提醒 notice）；选设备时按需选 auto/cuda/cpu 即可。`vram.py` 里的旧函数只保留给测试/兼容，不再被界面或流水线调用。
 
 ### 主 ASR / 校验 ASR 分别选择
@@ -84,9 +84,9 @@
 
 ### 设置按 ASR / 翻译 / 总结 大类重排 + 海南鸡 v2（ASR/翻译）+ faster-whisper + 手动开始
 
-- 设置弹窗现在按大类组织：**① ASR**（源语言、ASR 次数、主 ASR、校验 ASR、运行设备、faster-whisper 精度、按模型大小估算的显存需求）；**② 翻译**（DeepSeek 官方/中转 API、第三方中转 API、本地小模型、海南鸡 v2 本地直译、不翻译；以及“字幕校对”对比开关）；**③ 总结**（独立选择 API，不和翻译绑定）。
+- 设置弹窗现在按大类组织：**① ASR**（源语言、ASR 次数、主 ASR、校验 ASR、运行设备、faster-whisper 精度、实测校准的模型显存需求参考）；**② 翻译**（DeepSeek 官方/中转 API、第三方中转 API、本地小模型、海南鸡 v2 本地直译、不翻译；以及“字幕校对”对比开关）；**③ 总结**（独立选择 API，不和翻译绑定）。
 - **字幕校对（翻译层对比）**：开启 `chickenrice_compare`（默认开）后，文本翻译（deepseek/custom/local）完成后再用海南鸡 v2 直译一遍音频，生成 `translation_compare.json`，并在组详情的“字幕校对 · 原文 / 翻译字幕 / 海南鸡 v2 直译”三栏逐句对照。原文栏仍保留 ASR 原文字幕，翻译栏为 LLM 译文，海南鸡栏标注“**此模型不生成原文**”。逐句显示相似度（默认 <0.5 标为低相似度，阈值 `translation_compare_threshold`），可勾“只看低相似度差异”。原 `original.srt` / `translated.srt` / `bilingual.srt` 照旧保留。
-- 已移除「自定义 ASR 显存档位」、单独的模型路径输入框、**Qwen3 显存批大小输入框**以及**动态显卡检测/显存提醒**：现在只在“高级: ASR 模型文件夹”里填一个模型文件夹（默认 `models`），Whisper .pt、Qwen3-ASR / ForcedAligner、CT2 模型全部自动识别；下拉和“模型显存需求参考”列表只显示“约 X GB”（按模型文件大小估算，不再分轻/中/重档，也没有档位定制）。
+- 已移除「自定义 ASR 显存档位」、单独的模型路径输入框、**Qwen3 显存批大小输入框**以及**动态显卡检测/显存提醒**：现在只在“高级: ASR 模型文件夹”里填一个模型文件夹（默认 `models`），Whisper .pt、Qwen3-ASR / ForcedAligner、CT2 模型全部自动识别；下拉和“模型显存需求参考”列表只显示“约 X GB”（按实测峰值校准，不再分轻/中/重档，也没有档位定制）。
 - 新增 **faster-whisper / CTranslate2 ASR 后端**：`models/` 中带 `config.json + model.bin` 的目录自动识别为 CT2 模型（id 前缀 `fw__`）。`whisper-large-v2-translate-zh-v0.2-st-ct2` 被识别为 `task=translate` 的 **海南鸡 v2 · 日→中直译 (CT2)**，会出现在主/校验 ASR 下拉里。⚠ 它输出中文，不是日文原文：做校验 ASR 会与日文大量冲突，建议当单 ASR 或“翻译方式 → 海南鸡 v2”使用。
 - 新增 `faster_whisper_compute_type`（auto / float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8）：同一个 CT2 模型可以用精度档省显存/换速度。
 - 新增 `asr_device`（auto / cuda / cpu，默认 **auto**）：所有本地 ASR 共用；auto 有 CUDA 用显存、没有则 CPU；显式选 CUDA 且无 CUDA/显存不足会报错。
@@ -102,7 +102,7 @@
 - 新增 `POST /api/batches/scan {paths:[...]}`（也可把 `path` 直接指向一个音频文件）：只扫描指定的文件，不会顺带扫描它所在文件夹里的其它音频；每条音频生成一个批次组，支持多个文件来自不同目录。
 - 自定义模型自动发现：`models` 文件夹（或设置里的 `custom_models_dir`，默认空=软件根目录 models；与 data 目录同级）中，`*.pt` 自动识别为 Whisper 模型；含 `config.json` 且 `thinker_config.model_type == qwen3_asr` 的目录自动识别为 Qwen3-ASR 模型（Qwen3-ForcedAligner 会被排除）。
 - 发现的模型会自动出现在“主 ASR / 校验 ASR”下拉里，选项标注“（自定义）”和约需显存；每个模型有稳定的、适合做文件名的 engine id（如 `whisper__large-v3-turbo-1a2b3c`）。设置页的“刷新自定义模型”会重新读取（改目录后先保存再刷新）。
-- 显存需求：下拉与“模型显存需求参考”只显示按模型文件大小估算的“约 X GB”（没有轻/中/重档位，也没有自定义档位）；**不做实时显卡检测**，不显示显卡型号/空闲显存，也不在批次处理时做显存预检/告警。请根据模型显存需求提示与自己的显卡容量自行选择模型；Qwen3 估算按默认批大小 4 计算。
+- 显存需求：下拉与“模型显存需求参考”显示“约 X GB”（没有轻/中/重档位，也没有自定义档位）；**不做实时显卡检测**，不显示显卡型号/空闲显存，也不在批次处理时做显存预检/告警。数值由 `vram.estimate_model_vram` 给出，已按 RTX 5080 实测峰值校准：openai-whisper `.pt` 模型（large-v3 / large-v2 ≈ 11.4GB，large-v3-turbo ≈ 5.5GB）明显高于纯权重估算；faster-whisper CT2 约 4.2GB；Qwen3-ASR 1.7B + ForcedAligner 约 7.1GB。它仍是参考值（受 GPU/驱动、精度档、音频长度影响）。
 - 模型文件夹自动识别：设置 → 高级里只需要一个“ASR 模型文件夹”（默认空 = 软件根目录 `models`）：`*.pt`→Whisper；`config.json+model.bin`→CT2；`model_type=qwen3_asr`→Qwen3-ASR；ForcedAligner（qwen3_forced_aligner）会自动配套识别，不需要单独填路径。**单独填写 Whisper / Qwen3 / ForcedAligner 路径的输入框已从设置里删除**（旧 settings.json 字段仍保留兼容）。
 - 换电脑：可以照常使用；不再做显卡自动检测，显存需求提示只随模型文件变化。ASR Python、ffmpeg 和模型文件夹路径均存为相对软件目录的路径，整个文件夹复制后可继续使用。
 
@@ -421,7 +421,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-43 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证。
+44 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言。
 
 已在本机做过端到端验证（data/test_input）：
 
