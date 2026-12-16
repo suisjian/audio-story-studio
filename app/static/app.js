@@ -426,7 +426,7 @@
     var ps = (u.review_start == null ? u.start : u.review_start);
     var pe = (u.review_end == null ? u.end : u.review_end);
     var h = '<div class="conflict-item' + (u.reviewed ? ' resolved' : '') + '" data-unit="' + esc(u.id) + '">';
-    h += '<div class="conflict-meta"><span class="time" title="按候选文字和 Whisper 时间校正的试听范围">' + esc(fmtTimestamp(ps)) + ' – ' + esc(fmtTimestamp(pe)) + '</span>' +
+    h += '<div class="conflict-meta"><span class="time" title="按候选文字和校验 ASR 时间校正的试听范围">' + esc(fmtTimestamp(ps)) + ' – ' + esc(fmtTimestamp(pe)) + '</span>' +
       '<span class="' + cls + '">' + esc(kindLabel) + '</span>' +
       (sim ? '<span>文本相似度 ' + esc(sim) + '</span>' : '') +
       (u.reviewed ? '<span class="tag green">已确认</span>' : '') +
@@ -953,7 +953,8 @@
     var models = (s && s.asr_models) || [];
     if (!models.length) models = [{id: 'qwen3', label: 'Qwen3-ASR 1.7B'}, {id: 'whisper', label: 'Whisper large-v3'}];
     function opt(m) {
-      var extra = (m.vram_mb != null) ? (' · 约 ' + (Number(m.vram_mb) / 1024).toFixed(1) + ' GB 显存') : '';
+      var mb = Number(m.vram_mb);
+      var extra = (m.vram_mb != null) ? (' · 约 ' + (mb / 1024).toFixed(1) + ' GB 显存 · ' + (mb <= 4500 ? '轻档' : (mb <= 8000 ? '中档' : '重档'))) : '';
       return '<option value="' + esc(m.id) + '">' + esc((m.label || m.id) + extra + (m.custom ? '（自定义）' : '')) + '</option>';
     }
     var ph = byId('setPrimary'), sh = byId('setSecondary');
