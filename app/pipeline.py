@@ -296,6 +296,77 @@ def _process_batch(bid: str) -> None:
     compare = bool(opts.get('asr_compare')) and asr_count == 2 and secondary is not None
     opts['asr_compare'] = compare
     engines = [primary] + ([secondary] if asr_count == 2 and secondary else [])
+    # A translate-only model (ChickenRice v2 CT2) emits Chinese directly and has no
+    # source-language transcript.  Comparing its Chinese text against a normal
+    # Japanese ASR transcript would mark every cue as a conflict, so in that case
+    # we skip raw-text consensus and compare at the translation level instead
+    # (the dedicated proofreading cards below).
+    raw_compare = compare
+    direct_engines = [e for e in engines if asr_models.is_translate_only(e, settings)]
+    normal_engines = [e for e in engines if e not in direct_engines]
+    original_source_engine = primary
+    mixed_language_compare = bool(raw_compare and direct_engines)
+    if mixed_language_compare:
+        compare = False
+        if primary in direct_engines and normal_engines:
+            original_source_engine = normal_engines[0]
+        _direct_names = '、'.join(asr_models.label_for(e, settings) for e in direct_engines)
+        _src_name = asr_models.label_for(original_source_engine, settings)
+        if normal_engines:
+            _msg = (f'检测到直译模型（{_direct_names}）只输出中文、不生成原文：不做原文级双 ASR 冲突比对'
+                    f'（否则会把日文原文与中文直译全部误判为“冲突/待检验”）。原文采用 {_src_name} 的原文字幕；'
+                    f'{_direct_names} 的输出作为翻译候选，在“字幕校对 · 原文 / 翻译卡片”里与翻译译文并排对照。')
+        else:
+            _msg = f'检测到直译模型（{_direct_names}）不生成原文：跳过原文级双 ASR 冲突比对；原文采用 {_src_name}。'
+        if primary in direct_engines and normal_engines:
+            _msg += f'（原主 ASR 选的是不输出原文的直译模型，已改用 {_src_name} 作为原文字幕来源）'
+        store.log(bid, _msg)
+        batch['notice'] = _msg
+        batch['comparison_mode'] = 'translation_level'
+    else:
+        batch.pop('comparison_mode', None)
+
+    # Legacy repair: older builds compared raw Japanese V3 text with ChickenRice's
+    # Chinese output and flagged every cue as a conflict.  Re-processing such a
+    # group clears that consensus + downstream files so they are rebuilt as
+    # conflict-free primary original subtitles + translation-level cards.
+    _repaired = 0
+    for _g in groups:
+        if _g.get('status') == 'failed':
+            continue
+        _gd = store.group_dir(bid, _g['id'])
+        _cp = _gd / 'consensus.json'
+        if not _cp.exists():
+            continue
+        try:
+            _oldc = json.loads(_cp.read_text(encoding='utf-8'))
+        except Exception:
+            continue
+        if not isinstance(_oldc, dict) or _oldc.get('comparison_enabled') is False:
+            continue
+        _pe = str(_oldc.get('primary_engine') or '')
+        _se = str(_oldc.get('secondary_engine') or '')
+        if not (asr_models.is_translate_only(_se, settings) or asr_models.is_translate_only(_pe, settings)):
+            continue
+        _st = _g.setdefault('stages', {})
+        for _k in ('consensus', 'conflict_translate', 'translate', 'summary', 'chickenrice_compare'):
+            _st.pop(_k, None)
+        for _fn in ('consensus.json', 'conflicts.json', 'original.srt', 'translated.srt', 'bilingual.srt',
+                    'translation.json', 'translation_qa.json', 'translation_compare.json', 'story.json', 'story.md'):
+            try:
+                (_gd / _fn).unlink(missing_ok=True)
+            except Exception:
+                pass
+        _g['stats'] = {}
+        _g['conflict_count'] = 0
+        _g['agreement_rate'] = None
+        _g['title'] = None
+        _g['status'] = 'pending'
+        _g['error'] = None
+        _repaired += 1
+    if _repaired:
+        store.log(bid, f'检测到旧版混合语言原文对比结果 {_repaired} 组：将重建为无冲突的原文 + 翻译层校对卡片（重新生成 original.srt / 译文 / 校对卡片）。')
+        store.save(batch)
     try:
         pf = vram.preflight(settings, engines)
         for w in pf.get('warnings') or []:
@@ -303,7 +374,8 @@ def _process_batch(bid: str) -> None:
         for n in pf.get('notes') or []:
             store.log(bid, '显存说明: ' + n)
         if pf.get('warnings'):
-            batch['notice'] = '显存提醒：' + '；'.join(pf['warnings'])
+            _w = '显存提醒：' + '；'.join(pf['warnings'])
+            batch['notice'] = (str(batch.get('notice')) + '；' + _w) if batch.get('notice') else _w
         batch['vram_check'] = {'gpu': pf.get('gpu'), 'peak_estimate_mb': pf.get('peak_estimate_mb'),
                                'warnings': pf.get('warnings') or []}
     except Exception as e:
@@ -439,10 +511,16 @@ def _process_batch(bid: str) -> None:
         if 'consensus' in g.get('stages', {}) and cpath.exists():
             continue
         if not compare:
-            # 单次 ASR，或两次 ASR 但用户关闭了对比：使用主 ASR 的文本作为原文。
+            # 单次 ASR、用户关闭对比，或包含“只输出中文直译、不生成原文”的模型：
+            # 原文直接采用正常 ASR（原文字幕来源）的文本；不产生原文级冲突。
             try:
-                payload = json.loads((gd / f'asr_{primary}.json').read_text(encoding='utf-8'))
-                units = consensus_mod.units_for_engine(payload, primary, float(g['representative']['duration']))
+                src_engine = original_source_engine if mixed_language_compare else primary
+                src_path = gd / f'asr_{src_engine}.json'
+                if not src_path.exists() and src_engine != primary:
+                    src_engine = primary
+                    src_path = gd / f'asr_{primary}.json'
+                payload = json.loads(src_path.read_text(encoding='utf-8'))
+                units = consensus_mod.units_for_engine(payload, src_engine, float(g['representative']['duration']))
                 cu = []
                 for i, u in enumerate(units, 1):
                     cu.append({'id': f'u{i:04d}', 'start': round(u['start'], 3), 'end': round(u['end'], 3),
@@ -451,20 +529,28 @@ def _process_batch(bid: str) -> None:
                                'final_text': u['text'], 'final_source': 'primary',
                                'reviewed': False, 'needs_review': False})
                 c = {'version': 1, 'comparison_enabled': False,
-                     'primary_engine': primary, 'secondary_engine': None,
+                     'primary_engine': src_engine, 'secondary_engine': None,
                      'available_engines': engines,
                      'thresholds': {}, 'duration': float(g['representative']['duration']),
                      'units': cu, 'stats': {'total': len(cu), 'agree': 0, 'minor': 0, 'conflict': 0,
                                              'secondary_only': 0, 'unresolved': 0, 'agreement_rate': None},
                      'generated_at': now_iso()}
+                if mixed_language_compare:
+                    c['comparison_disabled_reason'] = 'translate_only_peer'
+                    c['direct_translate_engines'] = direct_engines
+                    c['original_source_engine'] = src_engine
+                    c['translation_compare_pending'] = True
                 cpath.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding='utf-8')
                 consensus_mod.write_consensus_files(gd, c)
                 g.setdefault('stages', {})['consensus'] = 'done'
                 g.setdefault('stats', {})['consensus'] = c['stats']
                 g['conflict_count'] = 0
                 g['agreement_rate'] = None
-                note = '两次 ASR 已运行但关闭了对比' if (asr_count == 2 and secondary) else '单次 ASR'
-                store.log(bid, f'{g["id"]}: {note}（{primary}），直接使用主 ASR 文本')
+                if mixed_language_compare:
+                    note = f'直译模型（不生成原文）不参与原文级冲突比对；原文采用 {src_engine}'
+                else:
+                    note = '两次 ASR 已运行但关闭了对比' if (asr_count == 2 and secondary) else '单次 ASR'
+                store.log(bid, f'{g["id"]}: {note}，直接使用原文字幕')
                 store.save(batch)
             except Exception as e:
                 _mark_group_failed(g, f'共识生成失败: {e}')
@@ -599,15 +685,16 @@ def _process_batch(bid: str) -> None:
                 store.save(batch)
 
     # -------- Stage 4c: translation-level proofreading (ChickenRice v2 direct) --------
-    # Option A: when the normal text translation used an LLM provider, also run
-    # the ChickenRice direct model on the audio and show both Chinese outputs
-    # next to the original Japanese cue in the "字幕校对" section.
+    # When the normal text translation used an LLM provider, also show the
+    # ChickenRice direct Chinese output next to the ASR original + its text
+    # translation in the two-sided "字幕校对" cards.  If a translate-only
+    # ChickenRice model already ran as one of the ASR engines, reuse its output
+    # instead of loading the model a second time.
     cr_compare_model = asr_models.chickenrice_model(settings)
-    do_cr_compare = (bool(settings.get('chickenrice_compare', True))
-                     and trans_provider in ('deepseek', 'custom', 'local')
-                     and cr_compare_model is not None)
-    if (bool(settings.get('chickenrice_compare', True))
-            and trans_provider in ('deepseek', 'custom', 'local') and cr_compare_model is None):
+    compare_wanted = (bool(settings.get('chickenrice_compare', True))
+                      and trans_provider in ('deepseek', 'custom', 'local'))
+    do_cr_compare = compare_wanted and (cr_compare_model is not None or bool(direct_engines))
+    if compare_wanted and not do_cr_compare:
         store.log(bid, '海南鸡 v2 直译对比已开启，但没有发现海南鸡 v2 模型，跳过翻译层对比。')
     if do_cr_compare:
         cmp_threshold = float(settings.get('translation_compare_threshold') or 0.5)
@@ -621,44 +708,55 @@ def _process_batch(bid: str) -> None:
             gd = store.group_dir(bid, g['id'])
             try:
                 _set_progress(batch, 'chickenrice_compare', gi - 1, len(groups),
-                              f'字幕校对 · 海南鸡 v2 直译对比 {gi}/{len(groups)}：{g["representative"]["rel"]}')
+                              f'字幕校对 · 原文/翻译卡片 {gi}/{len(groups)}：{g["representative"]["rel"]}')
                 orig_cues = parse_srt((gd / 'original.srt').read_text(encoding='utf-8'))
                 tr_items = json.loads((gd / 'translation.json').read_text(encoding='utf-8')).get('items', [])
                 if len(tr_items) != len(orig_cues):
                     # Fall back to parsing translated.srt if translation.json is older.
                     tr_items = parse_srt((gd / 'translated.srt').read_text(encoding='utf-8'))
-                _audio = gd / 'prepared.wav'
-                if not _audio.exists():
-                    _audio = Path(g['representative'].get('path') or '')
-                direct = chickenrice_translate.translate_cues(
-                    orig_cues, settings, str(_audio),
-                    progress=lambda a, b, gi=gi: _set_progress(
-                        batch, 'chickenrice_compare', gi - 1, len(groups),
-                        f'字幕校对 · 海南鸡 v2 直译对比 {gi}/{len(groups)}'),
-                    log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
                 orig_engine = ''
                 try:
                     cdata = json.loads((gd / 'consensus.json').read_text(encoding='utf-8'))
                     orig_engine = str(cdata.get('primary_engine') or '')
                 except Exception:
                     orig_engine = ''
-                orig_label = ''
-                if orig_engine:
-                    _spec = asr_models.get_model(orig_engine, settings) or {}
-                    orig_label = str(_spec.get('label') or orig_engine)
+                orig_label = asr_models.label_for(orig_engine, settings) if orig_engine else ''
+                # Prefer the ChickenRice ASR result already generated in Stage 2.
+                direct = None
+                direct_model_label = ''
+                for _de in direct_engines:
+                    _dp = gd / f'asr_{_de}.json'
+                    if g.get('stages', {}).get(f'asr:{_de}') == 'done' and _dp.exists():
+                        _raw = json.loads(_dp.read_text(encoding='utf-8'))
+                        _segs = _raw.get('segments') or []
+                        direct = chickenrice_translate.align_translation_segments(orig_cues, _segs)
+                        direct_model_label = asr_models.label_for(_de, settings)
+                        store.log(bid, f'{g["id"]}: 字幕校对使用已生成的 {direct_model_label} 输出（{len(_segs)} 段，不再重复加载模型）')
+                        break
+                if direct is None:
+                    _audio = gd / 'prepared.wav'
+                    if not _audio.exists():
+                        _audio = Path(g['representative'].get('path') or '')
+                    direct = chickenrice_translate.translate_cues(
+                        orig_cues, settings, str(_audio),
+                        progress=lambda a, b, gi=gi: _set_progress(
+                            batch, 'chickenrice_compare', gi - 1, len(groups),
+                            f'字幕校对 · 原文/翻译卡片 {gi}/{len(groups)}'),
+                        log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
+                    direct_model_label = str((cr_compare_model or {}).get('label') or (cr_compare_model or {}).get('id') or '海南鸡 v2 · 直译')
                 cmp_payload = chickenrice_translate.build_translation_compare(
                     orig_cues, tr_items, direct,
                     translated_provider=provider_label(trans_provider),
                     original_engine=orig_engine, original_label=orig_label,
-                    direct_model=str(cr_compare_model.get('label') or cr_compare_model.get('id') or ''),
+                    direct_model=direct_model_label,
                     threshold=cmp_threshold)
                 chickenrice_translate.save_translation_compare(gd, cmp_payload)
                 g.setdefault('stages', {})['chickenrice_compare'] = 'done'
                 store.save(batch)
                 st = cmp_payload.get('stats', {})
-                store.log(bid, f'{g["id"]}: 字幕校对卡片已生成（{st.get("total", 0)} 条；原文+翻译 / 海南鸡 v2 直译）')
+                store.log(bid, f'{g["id"]}: 字幕校对卡片已生成（{st.get("total", 0)} 条；原文+翻译 / {direct_model_label}）')
             except Exception as e:
-                store.log(bid, f'{g["id"]}: 海南鸡 v2 直译对比失败（不影响翻译结果）: {e}')
+                store.log(bid, f'{g["id"]}: 字幕校对（海南鸡 v2 直译）失败（不影响字幕结果）: {e}')
                 store.save(batch)
 
     # -------- Stage 5: summary --------

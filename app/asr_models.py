@@ -229,6 +229,19 @@ def backend_for(engine: str, settings: dict[str, Any] | None = None) -> str | No
     return None
 
 
+def is_translate_only(engine: str, settings: dict[str, Any] | None = None) -> bool:
+    """True for direct speech-translation models (e.g. ChickenRice v2 CT2).
+
+    Such a model listens to the audio and emits Chinese directly; it does NOT
+    produce a transcript in the source language, so its output cannot be
+    compared character-by-character against a normal Japanese ASR transcript.
+    """
+    m = get_model(engine, settings)
+    if not m:
+        return False
+    return bool(m.get('translate_capable')) or (m.get('backend') == 'faster_whisper' and m.get('task') == 'translate')
+
+
 def label_for(engine: str, settings: dict[str, Any] | None = None) -> str:
     m = get_model(engine, settings)
     return str(m.get('label') or engine) if m else engine

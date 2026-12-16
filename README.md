@@ -89,6 +89,12 @@
   - **左侧 ASR 方**（如 Whisper large-v3）：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = 文本翻译 provider 的中文译文（`original_label` / `translated_provider` 标在标题/标签上）。
   - **右侧 海南鸡 v2 直译方**：**此模型不生成原文**，原文卡片保留为提示“此模型不生成原文（仅输出中文直译）”；翻译卡片 = 它直接输出的中文。
   - **不再自动标“低相似度/校对错误”红标**，也去掉了“只看低相似度差异”过滤；两边原文与译文并排供人工校对。`translation_compare.json` 里仍保留 `similarity`/`different` 计算结果（供兼容/调试）。`original.srt` / `translated.srt` / `bilingual.srt` 照旧保留。
+- **双 ASR 中包含只输出中文直译的模型（如海南鸡 v2 CT2）时不再误报冲突**：这种模型不生成原文，拿它的中文输出与 V3 的日文原文逐字比较会把每条都判成低相似度/待确认冲突。现在 `asr_models.is_translate_only` 识别这类模型后自动跳过原文级冲突比对（`conflicts=0`、`needs_review=False`）：
+  - 原文改由正常 ASR（如 Whisper large-v3）提供；如果原主 ASR 选的是直译模型而校验是正常 ASR，则自动改用正常 ASR 作为原文来源；
+  - 直译模型的输出作为翻译候选；在“字幕校对 · 原文 / 翻译卡片”里与文本翻译译文按左右两方卡片对照（左侧原文卡片 + 翻译卡片；右侧提示“此模型不生成原文” + 它的中文输出）；
+  - 该直译模型若已作为 ASR 引擎跑过，Stage 4c 直接复用它的 `asr_<id>.json` 片段对齐到原文字幕，不再重复加载模型；
+  - consensus 里记录 `comparison_enabled=false`、`comparison_disabled_reason='translate_only_peer'`、`direct_translate_engines`；组详情显示说明“已跳过原文级冲突比对”，不会再出现“待确认段落/校对错误”。
+- **旧批次修复**：如果某个批次的 `consensus.json` 是旧版按原文级混合语言比较产生的（例如 V3 日文 vs 海南鸡中文全部冲突），打开批次时 `GET /api/batches/{id}` 会返回 `mixed_compare_legacy=true`，页面顶部提示并出现 **「重新生成校对结果」** 按钮；点一次后 pipeline 会清理该组旧的 consensus/译文/校对卡片并重建为无冲突版本（ASR 已有结果复用；此操作会重新生成该批次的译文和卡片）。
 - 已移除「自定义 ASR 显存档位」、单独的模型路径输入框、**Qwen3 显存批大小输入框**以及静态的每模型“推荐显存”清单：现在固定使用软件根目录的 `models` 文件夹（设置 → 高级里有“ASR 模型文件夹”只读路径 + **「打开 models 文件夹」按钮**，点击直接在系统资源管理器打开；不再提供路径输入框），Whisper .pt、Qwen3-ASR / ForcedAligner、CT2 模型全部自动识别；ASR 下拉里只显示模型名称（不再逐个标“显存需求约 X GB”），显存适配改由**动态显卡检测 + 所选模型判断**在提示条里给出（不再分轻/中/重档，也没有档位定制）。
 - 新增 **faster-whisper / CTranslate2 ASR 后端**：`models/` 中带 `config.json + model.bin` 的目录自动识别为 CT2 模型（id 前缀 `fw__`）。`whisper-large-v2-translate-zh-v0.2-st-ct2` 被识别为 `task=translate` 的 **海南鸡 v2 · 日→中直译 (CT2)**，会出现在主/校验 ASR 下拉里。⚠ 它输出中文，不是日文原文：做校验 ASR 会与日文大量冲突，建议当单 ASR 或“翻译方式 → 海南鸡 v2”使用。
 - 新增 `faster_whisper_compute_type`（auto / float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8）：同一个 CT2 模型可以用精度档省显存/换速度。
@@ -429,7 +435,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-45 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言、打开/自动创建 models 文件夹并启动资源管理器（mock os.startfile）的回归测试。
+46 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言、打开/自动创建 models 文件夹并启动资源管理器（mock os.startfile）的回归测试、直译型 CT2 模型（不输出原文）与普通 ASR/转录型 CT2 的区分（is_translate_only）。
 
 已在本机做过端到端验证（data/test_input）：
 

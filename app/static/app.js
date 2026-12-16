@@ -238,7 +238,13 @@
     byId('phaseMessage').textContent = p.message || '';
     byId('progressFill').style.width = progressPercent(b) + '%';
     var notice = byId('noticeBox'), err = byId('errorBox');
-    if (b.notice) { notice.textContent = b.notice; notice.hidden = false; } else notice.hidden = true;
+    var legacyRepair = !!b.mixed_compare_legacy;
+    var noticeText = b.notice || '';
+    if (legacyRepair) {
+      var repairTip = '检测到旧版把日文原文字幕与海南鸡 v2 的中文直译直接逐字比对，结果被全部标成“待确认冲突”。请点“重新生成校对结果”：会跳过原文级冲突比对，原文采用正常 ASR 的日文原文字幕，海南鸡 v2 的输出改在“字幕校对”里按两侧原文/翻译卡片对照。';
+      noticeText = noticeText ? (noticeText + ' ' + repairTip) : repairTip;
+    }
+    if (noticeText) { notice.textContent = noticeText; notice.hidden = false; } else notice.hidden = true;
     if (b.error) { err.textContent = b.error; err.hidden = false; } else err.hidden = true;
     var s = b.stats || {};
     var stats = [
@@ -253,8 +259,9 @@
 
     var btn = byId('btnProcess');
     var running = !!b.running || ['uploading', 'queued_scan', 'scanning', 'queued', 'processing'].indexOf(b.status) >= 0;
-    btn.disabled = running || b.status === 'done' || !b.groups || !b.groups.length;
+    btn.disabled = running || (b.status === 'done' && !legacyRepair) || !b.groups || !b.groups.length;
     if (running) btn.textContent = '处理中…';
+    else if (legacyRepair) btn.textContent = '重新生成校对结果';
     else if (b.status === 'done') btn.textContent = '已完成';
     else if (b.status === 'ready') btn.textContent = '开始处理';
     else btn.textContent = '继续处理';
@@ -464,6 +471,12 @@
     var us = detail.conflicts || [];
     var st = c.stats || {};
     if (c.comparison_enabled === false) {
+      if (c.comparison_disabled_reason === 'translate_only_peer') {
+        var dirs = c.direct_translate_engines || [];
+        var dirNames = dirs.map(function (e) { return ENGINE_LABEL[e] || e; }).join('、');
+        var srcName = ENGINE_LABEL[c.primary_engine] || c.primary_engine;
+        return '<div class="gd-block"><h3>双 ASR 校验 · 已跳过原文级冲突比对</h3><div class="hint">检测到直译模型（<b>' + esc(dirNames) + '</b>）只输出中文直译、<b>不生成原文</b>。把日文原文字幕和它的中文直译按原文逐字比较，会把每条都误判成“冲突/待检验”，所以这里<b>不再产生待确认段落，也不会再显示“校对错误”</b>。<br>原文直接采用 <b>' + esc(srcName) + '</b> 的原文字幕；' + esc(dirNames) + ' 的中文输出作为翻译候选，在下方「字幕校对 · 原文 / 翻译卡片」里与文本翻译译文并排对照（左侧 ' + esc(srcName) + '：上面原文卡片 + 下面翻译卡片；右侧 ' + esc(dirNames) + '：上面提示“此模型不生成原文”，下面为它的中文输出）。</div></div>';
+      }
       return '<div class="gd-block"><h3>双 ASR 校验</h3><div class="hint">本批次未开启 ASR 对比：原文直接采用主 ASR（' +
         esc(ENGINE_LABEL[c.primary_engine] || c.primary_engine) + '）的文本，没有待确认段落。' +
         (c.available_engines && c.available_engines.length > 1 ? '（两次 ASR 的结果都已保存）' : '') + '</div></div>';
@@ -1562,10 +1575,11 @@
     });
     byId('btnProcess').addEventListener('click', async function () {
       try {
+        var repair = !!(state.current && state.current.mixed_compare_legacy);
         byId('btnProcess').disabled = true;
         await api('/api/batches/' + encodeURIComponent(state.currentId) + '/process', {method: 'POST'});
         await loadBatches(); await refreshCurrent();
-        toast('继续处理已开始');
+        toast(repair ? '正在重新生成校对结果（不再误报冲突）…' : '继续处理已开始');
       } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
     });
     byId('btnDeleteBatch').addEventListener('click', deleteBatch);

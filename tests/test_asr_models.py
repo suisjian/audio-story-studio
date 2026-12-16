@@ -175,6 +175,22 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertTrue(target.is_dir())
             fake_start.assert_called_once_with(str(target.resolve()))
 
+    def test_translate_only_detection(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._make_tree(root)
+            s = dict(DEFAULT_SETTINGS)
+            s.update({'custom_models_dir': str(root), 'qwen_asr_dir': str(root / 'missing'),
+                      'whisper_model_path': str(root / 'missing.pt'), 'qwen_aligner_dir': ''})
+            models = asr_models.discover_models(s)
+            cr = next(m for m in models if m.get('translate_capable'))
+            other_ct2 = next(m for m in models if m['backend'] == 'faster_whisper' and not m.get('translate_capable'))
+            self.assertTrue(asr_models.is_translate_only(cr['id'], s))
+            self.assertFalse(asr_models.is_translate_only(other_ct2['id'], s))
+            self.assertFalse(asr_models.is_translate_only('whisper', s))
+            self.assertFalse(asr_models.is_translate_only('qwen3', s))
+            self.assertFalse(asr_models.is_translate_only('does-not-exist', s))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -391,9 +391,35 @@ def get_batch(bid: str):
         raise HTTPException(404, '批次不存在')
     out = copy.deepcopy(b)
     out['running'] = pipeline.is_running(bid)
-    out['options'] = config.get_batch_options(b, config.load_settings())
+    _settings = config.load_settings()
+    out['options'] = config.get_batch_options(b, _settings)
     for g in out.get('groups', []):
         g['outputs'] = _group_outputs(bid, g['id'])
+    # Read-only detection: older builds compared a normal ASR's Japanese text
+    # against a translate-only model's Chinese output, marking every unit as a
+    # conflict.  Such legacy groups need one re-process (new pipeline code will
+    # rebuild their consensus without raw conflicts and regenerate the cards).
+    try:
+        _legacy = False
+        for g in out.get('groups', []):
+            cp = store.group_dir(bid, g['id']) / 'consensus.json'
+            if not cp.exists():
+                continue
+            try:
+                c = json.loads(cp.read_text(encoding='utf-8'))
+            except Exception:
+                continue
+            if not isinstance(c, dict) or c.get('comparison_enabled') is False:
+                continue
+            _pe = str(c.get('primary_engine') or '')
+            _se = str(c.get('secondary_engine') or '')
+            if (_se and asr_models.is_translate_only(_se, _settings)) or (_pe and asr_models.is_translate_only(_pe, _settings)):
+                _legacy = True
+                break
+        if _legacy:
+            out['mixed_compare_legacy'] = True
+    except Exception:
+        pass
     return out
 
 
