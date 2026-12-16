@@ -61,6 +61,11 @@
 - 已用新路径实跑：Whisper large-v3 与 Qwen3-ASR 1.7B 都在 `asr_runtime\python\python.exe` 下加载到 `cuda:0`，成功识别 `data/test_input/short20.wav`。
 - 大小：`asr_runtime` 约 13.1 GB（含 appcode 内 junction 展开的重复 models/ffmpeg；属于复制冗余），`models` 约 9 GB，`tools\ffmpeg` 约 0.3 GB；需要整目录复制即可。`asr_runtime/`、`tools/` 已加入 `.gitignore`。
 
+### 已放入的 Whisper large-v2 与 ChickenRice 日→中直译 CT2 模型
+
+- `models\large-v2.pt` — OpenAI Whisper large-v2 官方原样权重，3,086,999,982 字节，SHA-256 `81f7c96c852ee8fc832187b0132e569d6c3065a3252ed18e56effd0b6a73e524`（与 openai-whisper `_MODELS` 一致）。从同哈希的 HF 字节镜像 `Angelholl/openai-whisper-pt` 获取。放入 `models` 后自动发现为 `whisper__large-v2-a8b7df` / 标签 **Whisper · large-v2**，可在设置下拉直接选；已用现有 whisper backend 实测 `cuda:0` 加载并转录 `short20.wav`。
+- `models\whisper-large-v2-translate-zh-v0.2-st-ct2\` — ChickenRice 海南鸡 v2 日→中直译 CT2 模型（HF `chickenrice0721/whisper-large-v2-translate-zh-v0.2-st-ct2`，Apache-2.0）。含 config.json、model.bin（3,086,913,037 字节，SHA-256 `d9ede0107bf5eef437db3625216e2395aebafd0a72967c5583c6234659d18273`）、preprocessor_config.json、tokenizer.json、vocabulary.json、README.md。已直接通过 faster-whisper 验证可加载（cuda/float16，`task=translate` 输出中文），但**当前 Audio Story Studio 的下拉/流水线尚未接 CTranslate2 backend**，所以它暂时不会作为 ASR 选项出现。
+
 ### Qwen3-ASR 改用 CUDA 显存（0.3.0 后续修复）
 
 - Qwen3-ASR-1.7B 和 ForcedAligner-0.6B 现在通过 device_map=cuda:0 加载到显卡，dtype=bf16（显卡不支持 bf16 时用 fp16），和 Whisper 一样用显存。
