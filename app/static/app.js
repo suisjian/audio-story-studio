@@ -1307,10 +1307,10 @@
     document.title = '音频故事档案 · Audio Story Studio（桌面版）';
     var dz = byId('dropzone');
     if (dz) {
-      var h = dz.querySelector('h2'); if (h) h.textContent = '选择音频文件夹';
+      var h = dz.querySelector('h2'); if (h) h.textContent = '拖入音频文件或文件夹';
       var ps = dz.querySelectorAll('p');
-      if (ps[0]) ps[0].textContent = '桌面版直接读本机文件夹：不经过浏览器，也不启动本地 HTTP 接口。';
-      if (ps[1]) ps[1].textContent = '点击按钮选择文件夹；也可以直接填本机路径。';
+      if (ps[0]) ps[0].textContent = '单个音频、多个音频、整个文件夹都可以；拖到窗口任意位置或点按钮选择。';
+      if (ps[1]) ps[1].textContent = '桌面版直接读本机文件，不经过浏览器，也不启动本地 HTTP 接口。';
     }
     var dirInput = byId('dirInput'); if (dirInput) dirInput.disabled = true;
   }
@@ -1427,6 +1427,35 @@
         var audios = out.filter(function (x) { return isAudioName(x.file.name); });
         await uploadFileList(audios);
       } catch (err) { toast('拖入处理失败：' + err.message); }
+    });
+
+    // Desktop: allow dropping audio anywhere in the window (WebView2 does not
+    // expose a full path through HTML5 files; the Python DOM listener handles it).
+    var docDragDepth = 0;
+    function _isFileDrag(e) {
+      try {
+        var ty = e.dataTransfer && e.dataTransfer.types;
+        return !!(ty && Array.prototype.indexOf.call(ty, 'Files') >= 0);
+      } catch (_) { return false; }
+    }
+    document.addEventListener('dragenter', function (e) {
+      if (!window.__DESKTOP__ || !_isFileDrag(e)) return;
+      e.preventDefault(); docDragDepth++; dz.classList.add('drag');
+    });
+    document.addEventListener('dragover', function (e) {
+      if (!window.__DESKTOP__ || !_isFileDrag(e)) return;
+      e.preventDefault(); docDragDepth = Math.max(1, docDragDepth);
+      try { e.dataTransfer.dropEffect = 'copy'; } catch (_) {}
+      dz.classList.add('drag');
+    });
+    document.addEventListener('dragleave', function (e) {
+      if (!window.__DESKTOP__ || !_isFileDrag(e)) return;
+      docDragDepth = Math.max(0, docDragDepth - 1);
+      if (!docDragDepth) dz.classList.remove('drag');
+    });
+    document.addEventListener('drop', function (e) {
+      if (!window.__DESKTOP__ || !_isFileDrag(e)) return;
+      e.preventDefault(); docDragDepth = 0; dz.classList.remove('drag');
     });
 
     byId('batchList').addEventListener('click', function (e) {

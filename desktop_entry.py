@@ -241,42 +241,65 @@ def _warn_already_running() -> None:
         pass
 
 
+def _drop_log(msg: Any) -> None:
+    """Small append-only diagnostic log for drag/drop attempts (data/drop_debug.log)."""
+    try:
+        base = Path(os.environ.get('STORY_DATA_DIR') or (APP_DIR / 'data'))
+        base.mkdir(parents=True, exist_ok=True)
+        with (base / 'drop_debug.log').open('a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + str(msg)[:4000] + '\n')
+    except Exception:
+        pass
+
+
 def _install_desktop_drop(window: Any) -> None:
     """Use pywebview's WebView2 DOM drop event to get real dropped file paths.
 
     Plain HTML5 drag-and-drop in WebView2 does not expose absolute paths; the
-    DOM bridge adds pywebviewFullPath for dropped files.  The dropzone element
-    then calls window.__desktopDropPaths(paths) in app.js to scan exactly those
-    files (or expand dropped folders).
+    DOM bridge adds pywebviewFullPath for dropped files.  Listen on <body> so a
+    file dropped anywhere in the window is accepted, then call
+    window.__desktopDropPaths(paths) in app.js to scan exactly those files (or
+    expand dropped folders).
     """
     state = {'installed': False}
 
     def on_loaded() -> None:
         if state['installed']:
             return
+        _drop_log('loaded event; installing body-wide drop listener')
         try:
             from webview.dom import DOMEventHandler
-            el = window.dom.get_element('#dropzone')
+            el = window.dom.body
             if el is None:
-                print('desktop drop: #dropzone not found', flush=True)
+                el = window.dom.get_element('#dropzone')
+            if el is None:
+                print('desktop drop: body/dropzone not found', flush=True)
                 return
 
             def on_drop(event: Any) -> None:
                 try:
                     files = ((event or {}).get('dataTransfer') or {}).get('files') or []
-                    paths = [str(f.get('pywebviewFullPath')) for f in files if f.get('pywebviewFullPath')]
+                    summary = [{'name': f.get('name'), 'size': f.get('size'),
+                                'path': f.get('pywebviewFullPath')} for f in files if isinstance(f, dict)]
+                    _drop_log('drop event files: ' + repr(summary)[:3000])
+                    paths = [str(f.get('pywebviewFullPath')) for f in files
+                             if isinstance(f, dict) and f.get('pywebviewFullPath')]
                     print('desktop drop paths:', paths, flush=True)
                     if paths:
-                        window.evaluate_js('window.__desktopDropPaths && window.__desktopDropPaths(' + json.dumps(paths, ensure_ascii=False) + ')')
+                        js = 'window.__desktopDropPaths && window.__desktopDropPaths(' + json.dumps(paths, ensure_ascii=False) + ')'
+                        window.evaluate_js(js)
                     else:
                         window.evaluate_js('window.__desktopDropUnavailable && window.__desktopDropUnavailable()')
                 except Exception as e:
+                    _drop_log('drop handler error: ' + repr(e))
                     print('desktop drop handler error:', repr(e), flush=True)
 
             el.events.drop += DOMEventHandler(on_drop, prevent_default=True)
             state['installed'] = True
-            print('desktop drop listener installed', flush=True)
+            _drop_log('body-wide drop listener installed')
+            print('desktop drop listener installed (body)', flush=True)
         except Exception as e:
+            _drop_log('drop install error: ' + repr(e))
             print('desktop drop install error:', repr(e), flush=True)
 
     window.events.loaded += on_loaded

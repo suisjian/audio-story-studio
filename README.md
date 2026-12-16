@@ -79,7 +79,7 @@
 
 ### 拖入单个/多个音频 + 自定义 ASR 模型自动识别 + 显存提示
 
-- 拖拽区现在支持单个音频、多个音频、整个文件夹（网页版走上传，桌面版通过 pywebview WebView2 的 DOM drop 事件拿真实路径，不经过上传）。也可以点“选择音频文件”用系统文件选择器选一个/多个。
+- 拖拽区现在支持单个音频、多个音频、整个文件夹（网页版走上传，桌面版通过 pywebview WebView2 的 DOM drop 事件拿真实路径，不经过上传）。**桌面版把文件拖到窗口任意位置都可以**（document 级 dragover/drop 允许 + body 级 DOM drop 监听），不只限拖拽区。也可以点“选择音频文件”用系统文件选择器选一个/多个。若拖入后仍无反应，可看 `data/drop_debug.log`（记录是否收到 drop、是否拿到真实路径）。
 - 新增 `POST /api/batches/scan {paths:[...]}`（也可把 `path` 直接指向一个音频文件）：只扫描指定的文件，不会顺带扫描它所在文件夹里的其它音频；每条音频生成一个批次组，支持多个文件来自不同目录。
 - 自定义模型自动发现：`models` 文件夹（或设置里的 `custom_models_dir`，默认空=软件根目录 models；与 data 目录同级）中，`*.pt` 自动识别为 Whisper 模型；含 `config.json` 且 `thinker_config.model_type == qwen3_asr` 的目录自动识别为 Qwen3-ASR 模型（Qwen3-ForcedAligner 会被排除）。
 - 发现的模型会自动出现在“主 ASR / 校验 ASR”下拉里，选项标注“（自定义）”和约需显存；每个模型有稳定的、适合做文件名的 engine id（如 `whisper__large-v3-turbo-1a2b3c`）。设置页的“刷新自定义模型”会重新读取（改目录后先保存再刷新）。
@@ -126,7 +126,7 @@
   窗口用 pywebview（Edge WebView2，Windows 自带运行时）渲染，HTML/CSS/JS 已内联；所有业务调用经
   window.pywebview.api → DesktopApi.http_request → FastAPI TestClient（ASGI 进程内调用），没有本地 HTTP 接口。
 - 使用差异：选文件夹走系统文件夹对话框（点击绿色区域、“选择文件夹”或“浏览…”都会弹），选完直接扫描本机路径，不复制文件。
-  桌面版也支持把单个音频、多个音频或文件夹拖到拖拽区（pywebview 的 WebView2 DOM drop 事件会给出真实路径，直接按 `paths` 建批次）；也可点“选择音频文件”。
+  桌面版也支持把单个音频、多个音频或文件夹拖到窗口任意位置（不只是拖拽区；pywebview 的 WebView2 DOM drop 事件会给出真实路径，直接按 `paths` 建批次）；也可点“选择音频文件”。diagnostics：`data/drop_debug.log` 会记录 drop 事件里的文件名/路径。
   其余设置、批次选项、冲突中文对照、裁决、继续处理、日志、下载等与网页版一致。
 - 桌面版“▶ 试听此段”：点击后由进程内 bridge 用 ffmpeg 从原音频截取该冲突前后少量缓冲的
   16k 单声道 WAV（最多 60 秒），以 data URL 交给 audio 控件；不经过 HTTP。
