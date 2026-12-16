@@ -298,13 +298,10 @@ def _process_batch(bid: str) -> None:
     engines = [primary] + ([secondary] if asr_count == 2 and secondary else [])
     trans_provider = opts.get('translation_provider') or 'deepseek'
     do_summary = bool(opts.get('do_summary', True))
-    sum_setting = opts.get('summary_provider') or 'inherit'
-    if sum_setting == 'inherit':
-        #'inherit' only makes sense for LLM providers; for ChickenRice/none fall
-        # back to DeepSeek API (summary always independently selectable).
-        summary_provider = trans_provider if trans_provider in ('deepseek', 'custom', 'local') else 'deepseek'
-    else:
-        summary_provider = sum_setting
+    sum_setting = opts.get('summary_provider') or 'deepseek'
+    # Summary always uses its OWN API configuration (purpose='summary'); it is
+    # independent from the translation provider. Legacy 'inherit' maps to deepseek.
+    summary_provider = sum_setting if sum_setting in ('deepseek', 'custom', 'local') else 'deepseek'
 
     # A retry after a failed attempt should retry failed groups; completed
     # stages are still skipped below via group['stages'].
@@ -659,10 +656,10 @@ def _process_batch(bid: str) -> None:
         store.log(bid, '已按选项跳过故事总结。')
         store.save(batch)
     elif pending_summary:
-        problem = provider_problem(settings, summary_provider)
+        problem = provider_problem(settings, summary_provider, purpose='summary')
         if problem:
             batch['status'] = 'partial'
-            batch['notice'] = '已完成原文字幕与翻译；总结服务 ' + provider_label(summary_provider) + f' 未就绪：{problem}。配置后点击“继续处理”。'
+            batch['notice'] = '已完成原文字幕与翻译；总结服务 ' + provider_label(summary_provider) + f'（总结 API）未就绪：{problem}。请到 设置 → ③ 总结 里填写总结 API 配置后点击“继续处理”。'
             _set_progress(batch, 'needs_key', 0, 0, batch['notice'])
             store.log(bid, batch['notice'])
             store.save(batch)

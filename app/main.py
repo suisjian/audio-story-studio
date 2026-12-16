@@ -84,6 +84,9 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         elif k == 'custom_llm_api_key':
             if v:
                 clean[k] = str(v).strip()
+        elif k in ('summary_deepseek_api_key', 'summary_custom_llm_api_key', 'summary_local_llm_api_key'):
+            if v:
+                clean[k] = str(v).strip()
         elif k == 'clear_api_key':
             if v:
                 clean[k] = True
@@ -91,6 +94,9 @@ def put_settings(payload: dict[str, Any] = Body(...)):
             if v:
                 clean[k] = True
         elif k == 'clear_custom_api_key':
+            if v:
+                clean[k] = True
+        elif k in ('clear_summary_deepseek_api_key', 'clear_summary_custom_llm_api_key', 'clear_summary_local_llm_api_key'):
             if v:
                 clean[k] = True
         elif k in allowed:
@@ -103,6 +109,12 @@ def put_settings(payload: dict[str, Any] = Body(...)):
         s['local_llm_api_key'] = ''
     if clean.get('clear_custom_api_key'):
         s['custom_llm_api_key'] = ''
+    if clean.get('clear_summary_deepseek_api_key'):
+        s['summary_deepseek_api_key'] = ''
+    if clean.get('clear_summary_custom_llm_api_key'):
+        s['summary_custom_llm_api_key'] = ''
+    if clean.get('clear_summary_local_llm_api_key'):
+        s['summary_local_llm_api_key'] = ''
     # Custom models discovered under models/ become valid engine ids too.
     valid_ids = asr_models.engine_ids(s)
     if 'asr_engines' in clean:

@@ -108,10 +108,9 @@
         <label class="bo-check"><input type="checkbox" id="optDoSummary"> 生成故事总结</label>
         <label>总结接口
           <select id="optSummaryProvider">
-            <option value="inherit">跟随翻译（非 API 时用 DeepSeek）</option>
-            <option value="deepseek">DeepSeek API</option>
-            <option value="custom">第三方中转 API</option>
-            <option value="local">本地小模型</option>
+            <option value="deepseek">DeepSeek API（总结配置）</option>
+            <option value="custom">第三方中转 API（总结配置）</option>
+            <option value="local">本地小模型（总结配置）</option>
           </select>
         </label>
         <button class="btn accent small" id="btnApplyOptions" type="button">应用并继续处理</button>
@@ -280,15 +279,41 @@
         <div class="check-row">
           <label><input type="checkbox" id="setDoSummary"> 生成故事总结</label>
         </div>
-        <label class="field"><span>总结 API（独立选择，不与翻译 API 绑定）</span>
+        <label class="field"><span>总结 API 方式（使用下面专属的总结 API 配置，不复用翻译区域的设置）</span>
           <select id="setSummaryProvider">
-            <option value="inherit">跟随翻译（若翻译不是 API 则用 DeepSeek API）</option>
-            <option value="deepseek">DeepSeek API（使用上面的 API 翻译配置）</option>
-            <option value="custom">第三方中转 API（使用上面的中转 API 配置）</option>
-            <option value="local">本地小模型（使用上面的本地小模型配置）</option>
+            <option value="deepseek">DeepSeek 官方 API（使用下方“总结 · DeepSeek”配置）</option>
+            <option value="custom">第三方中转 API（使用下方“总结 · 第三方中转”配置）</option>
+            <option value="local">本地小模型（使用下方“总结 · 本地小模型”配置）</option>
           </select>
         </label>
-        <p class="muted small">总结接口可单独选择，不必跟翻译接口一致：例如翻译用海南鸡 v2 本地直译，总结仍可用 DeepSeek API 或你自己的第三方中转站。总结默认读取中文译文字幕（若未翻译则用原文字幕）。</p>
+        <p class="muted small">这里的 Base URL / API Key / 模型只用于<b>总结</b>：改翻译的 Key 或中转站不会影响总结，总结也可以用自己的另一套 API。总结默认读取中文译文字幕（若未翻译则用原文字幕）。<br>升级提示：首次从旧版本升级时会把你原来的翻译 API 配置复制一份作为总结的初始配置，保存后两者各自独立。</p>
+        <details class="advanced" id="sumDeepseekDetails">
+          <summary>总结 · DeepSeek 官方 API 设置</summary>
+          <label class="field"><span>总结 DeepSeek API Key <small id="summaryDeepseekKeyHint"></small></span><input id="setSummaryDeepseekKey" type="password" placeholder="留空则保持现有总结 Key" autocomplete="off"></label>
+          <div class="two-col">
+            <label class="field"><span>总结 Model</span><input id="setSummaryDeepseekModel" type="text" placeholder="deepseek-v4-flash"></label>
+            <label class="field"><span>总结 Base URL</span><input id="setSummaryDeepseekBaseUrl" type="text" placeholder="https://api.deepseek.com"></label>
+          </div>
+          <div class="form-line"><button class="btn ghost small" id="btnClearSummaryDeepseekKey" type="button">清除总结 DeepSeek API Key</button><span class="muted small">只清除总结用的 Key，不影响翻译的 DeepSeek Key。</span></div>
+        </details>
+        <details class="advanced" id="sumCustomDetails">
+          <summary>总结 · 第三方中转 API 设置（独立配置）</summary>
+          <div class="two-col">
+            <label class="field"><span>总结中转 Base URL（OpenAI 兼容，含 /v1）</span><input id="setSummaryCustomBase" type="text" placeholder="https://your-relay.example/v1"></label>
+            <label class="field"><span>总结中转模型名称</span><input id="setSummaryCustomModel" type="text" placeholder="模型名"></label>
+          </div>
+          <label class="field"><span>总结中转 API Key <small id="summaryCustomKeyHint"></small></span><input id="setSummaryCustomKey" type="password" placeholder="留空则保持现有总结中转 Key" autocomplete="off"></label>
+          <div class="form-line"><button class="btn ghost small" id="btnClearSummaryCustomKey" type="button">清除总结中转 API Key</button><span class="muted small">与翻译区域的第三方中转 API 配置互不影响。</span></div>
+        </details>
+        <details class="advanced" id="sumLocalDetails">
+          <summary>总结 · 本地小模型设置（OpenAI 兼容，独立配置）</summary>
+          <div class="two-col">
+            <label class="field"><span>总结本地 Base URL</span><input id="setSummaryLocalBase" type="text" placeholder="http://127.0.0.1:11434/v1"></label>
+            <label class="field"><span>总结本地模型名称</span><input id="setSummaryLocalModel" type="text" placeholder="qwen2.5:7b"></label>
+          </div>
+          <label class="field"><span>总结本地 API Key（可选）<small id="summaryLocalKeyHint"></small></span><input id="setSummaryLocalKey" type="password" placeholder="留空则保持现有总结本地 Key（本地服务通常不需要）" autocomplete="off"></label>
+          <div class="form-line"><button class="btn ghost small" id="btnClearSummaryLocalKey" type="button">清除总结本地 API Key</button><span class="muted small">与翻译区域的本地小模型配置互不影响。</span></div>
+        </details>
       </div>
     </div>
     <div class="modal-foot">

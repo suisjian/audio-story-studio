@@ -91,7 +91,7 @@
 - 新增 `faster_whisper_compute_type`（auto / float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8）：同一个 CT2 模型可以用精度档省显存/换速度。
 - 新增 `asr_device`（auto / cuda / cpu，默认 **auto**）：所有本地 ASR 共用；auto 有 CUDA 用显存、没有则 CPU；显式选 CUDA 且无 CUDA/显存不足会报错。
 - 翻译新增 `translation_provider=chickenrice`：用海南鸡 v2 模型对 `prepared.wav` 跑 `task=translate` 直出中文，不调用文本 LLM；按时间重叠把翻译片段**按比例切分对齐**到共识 cue。使用它时冲突候选的中文对照会跳过。另有 `custom` 第三方中转 API（`custom_llm_base_url / custom_llm_model / custom_llm_api_key / custom_llm_temperature`）和独立 `chickenrice_model_id`。
-- 总结 API 可独立选择：`summary_provider` 可选 inherit / deepseek / custom / local；选 `custom` 时使用“第三方中转 API 设置”（与翻译可不同）。inherit 时若翻译是海南鸡或 none，则总结用 DeepSeek。
+- **总结 API 完全独立配置**：`summary_provider` 可选 deepseek / custom / local，分别读取 `summary_deepseek_*`、`summary_custom_llm_*`、`summary_local_llm_*`，不再复用翻译区域的任何 Base URL / API Key / 模型。设置 → ③ 总结里有三组独立表单（DeepSeek 官方 / 第三方中转 / 本地小模型）和独立的清除 Key 按钮。旧的 `summary_provider='inherit'` 自动迁移为 `deepseek`；旧设置文件第一次加载时会把翻译的 API 配置复制一份作为总结的初始值，之后各改各的互不影响。总结阶段调用 `chat(..., purpose='summary')`，缺失所需总结 Key 时提示到“设置 → ③ 总结”配置。
 - **拖入音频后不再自动开始**：拖入/选文件夹/上传扫描完成后批次进入 ready，按钮显示“开始处理”；可先在“本批次流程选项”里选 ASR 次数/对比/翻译方式/总结，再点“开始处理”或“应用并继续处理”。API 的 `auto_process` 默认改为 false。如当前批次刚扫描未开始，保存设置后新的全局流程选项也会同步到它。
 - openai-whisper 的“档位”是**不同的模型文件**：tiny / base / small / medium / large-v1 / large-v2 / large-v3 / turbo（大小与速度/显存不同，可在 models 里放多个 .pt 并在下拉里选择）；同一模型在 openai-whisper 里不能改计算精度，但换成 faster-whisper/CT2 后端后可用 `faster_whisper_compute_type` 对同一模型做 int8/float16 等精度档。
 
@@ -174,7 +174,7 @@
 | 两次 ASR 对比 | 开 / 关 | 仅 2 次时有意义。关掉 = 两个结果都保存，但原文字幕直接用主 ASR，不做比对、不标冲突 |
 | 翻译方式 | DeepSeek API / 本地小模型 / 不翻译 | 本地小模型走 OpenAI 兼容接口 |
 | 是否生成故事总结 | 开 / 关 | 关掉后总结阶段标为 skipped |
-| 总结接口 | 跟随翻译 / DeepSeek API / 本地小模型 | 翻译和总结可用不同服务；跟随翻译且翻译关闭时用 DeepSeek |
+| 总结 API | DeepSeek API / 第三方中转 API / 本地小模型 | 使用总结自己的独立 API 配置（`summary_*`），不复用翻译的 Key/Base URL/模型；旧值 inherit 自动转 deepseek |
 
 修改选项时不会白白重跑已经做完的步骤：改 ASR 次数/对比会清掉 consensus 及下游（已有 ASR 结果文件会复用，只补缺的模型）；改翻译只清翻译及下游；只改总结开关/provider 就只清 summary。清掉的内容会在点“应用并继续处理”后重新生成。
 
@@ -388,7 +388,8 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - ASR 设备：选 cuda 但 CUDA 不可用、或显存 OOM 时会明确报错（提示关闭占显存程序/换更小的模型/检查显存需求参考）；选 auto 时自动用 CUDA，没有才用 CPU。Qwen3 批大小固定默认 4，不再提供界面调整。
 - deepseek_model（默认 deepseek-v4-flash）、deepseek_base_url、deepseek_api_key。
 - translate_batch_cues / translate_batch_chars、summary_chunk_chars。
-- 流程默认值：asr_count（1/2）、asr_compare、translation_provider（deepseek / custom / local / chickenrice / none）、do_summary、summary_provider（inherit / deepseek / custom / local）。
+- 流程默认值：asr_count（1/2）、asr_compare、translation_provider（deepseek / custom / local / chickenrice / none）、do_summary、summary_provider（deepseek / custom / local）。
+- 总结独立 API 配置：summary_deepseek_base_url/model/api_key/temperature；summary_custom_llm_base_url/model/api_key/temperature；summary_local_llm_base_url/model/api_key/temperature。所有总结 Key 在 `public_settings` 里都会被掩码成 `*_api_key_set` / `*_api_key_hint`，不会下发到前端。
 - 本地模型：local_llm_base_url、local_llm_model、local_llm_api_key、local_llm_temperature。
 - 第三方中转 API：custom_llm_base_url、custom_llm_model、custom_llm_api_key、custom_llm_temperature（独立于 DeepSeek 配置；翻译和总结均可选 custom）。
 
@@ -420,7 +421,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-39 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）。
+43 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证。
 
 已在本机做过端到端验证（data/test_input）：
 

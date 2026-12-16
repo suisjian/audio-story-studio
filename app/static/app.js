@@ -287,7 +287,7 @@
       byId('optCompare').checked = !!o.asr_compare;
       byId('optTranslationProvider').value = o.translation_provider || 'deepseek';
       byId('optDoSummary').checked = o.do_summary !== false;
-      byId('optSummaryProvider').value = o.summary_provider || 'inherit';
+      byId('optSummaryProvider').value = o.summary_provider || 'deepseek';
     }
     var locked = !!running || !b.groups || !b.groups.length;
     var ids = ['optAsrCount', 'optCompare', 'optTranslationProvider', 'optDoSummary', 'optSummaryProvider', 'btnApplyOptions'];
@@ -1053,7 +1053,13 @@
     var ids = {deepseek: 'transApiDetails', custom: 'transCustomDetails', local: 'transLocalDetails', chickenrice: 'transChickenriceDetails'};
     Object.keys(ids).forEach(function (k) {
       var el = byId(ids[k]);
-      if (el) el.open = (tp === k) || (sp === k);
+      if (el) el.open = (tp === k);
+    });
+    // Summary has its own API config; open only the summary provider's details.
+    var sids = {deepseek: 'sumDeepseekDetails', custom: 'sumCustomDetails', local: 'sumLocalDetails'};
+    Object.keys(sids).forEach(function (k) {
+      var sel = byId(sids[k]);
+      if (sel) sel.open = (sp === k);
     });
   }
 
@@ -1096,7 +1102,19 @@
     byId('setTranslationProvider').value = s.translation_provider || 'deepseek';
     byId('setChickenriceCompare').checked = s.chickenrice_compare !== false;
     byId('setDoSummary').checked = s.do_summary !== false;
-    byId('setSummaryProvider').value = s.summary_provider || 'inherit';
+    byId('setSummaryProvider').value = (s.summary_provider && s.summary_provider !== 'inherit') ? s.summary_provider : 'deepseek';
+    byId('setSummaryDeepseekModel').value = s.summary_deepseek_model || '';
+    byId('setSummaryDeepseekBaseUrl').value = s.summary_deepseek_base_url || '';
+    byId('setSummaryDeepseekKey').value = '';
+    byId('summaryDeepseekKeyHint').textContent = s.summary_deepseek_api_key_set ? ('已设置 · ' + s.summary_deepseek_api_key_hint) : '未设置';
+    byId('setSummaryCustomBase').value = s.summary_custom_llm_base_url || '';
+    byId('setSummaryCustomModel').value = s.summary_custom_llm_model || '';
+    byId('setSummaryCustomKey').value = '';
+    byId('summaryCustomKeyHint').textContent = s.summary_custom_llm_api_key_set ? ('已设置 · ' + s.summary_custom_llm_api_key_hint) : '未设置';
+    byId('setSummaryLocalBase').value = s.summary_local_llm_base_url || '';
+    byId('setSummaryLocalModel').value = s.summary_local_llm_model || '';
+    byId('setSummaryLocalKey').value = '';
+    byId('summaryLocalKeyHint').textContent = s.summary_local_llm_api_key_set ? ('已设置 · ' + s.summary_local_llm_api_key_hint) : '未设置';
     byId('setLocalBase').value = s.local_llm_base_url || '';
     byId('setLocalModel').value = s.local_llm_model || '';
     byId('setLocalKey').value = '';
@@ -1154,7 +1172,13 @@
       local_llm_base_url: byId('setLocalBase').value.trim(),
       local_llm_model: byId('setLocalModel').value.trim(),
       custom_llm_base_url: byId('setCustomBase').value.trim(),
-      custom_llm_model: byId('setCustomModel').value.trim()
+      custom_llm_model: byId('setCustomModel').value.trim(),
+      summary_deepseek_base_url: byId('setSummaryDeepseekBaseUrl').value.trim(),
+      summary_deepseek_model: byId('setSummaryDeepseekModel').value.trim(),
+      summary_custom_llm_base_url: byId('setSummaryCustomBase').value.trim(),
+      summary_custom_llm_model: byId('setSummaryCustomModel').value.trim(),
+      summary_local_llm_base_url: byId('setSummaryLocalBase').value.trim(),
+      summary_local_llm_model: byId('setSummaryLocalModel').value.trim()
     };
     var k = byId('setApiKey').value.trim();
     if (k) payload.deepseek_api_key = k;
@@ -1162,6 +1186,12 @@
     if (lk) payload.local_llm_api_key = lk;
     var ck = byId('setCustomKey').value.trim();
     if (ck) payload.custom_llm_api_key = ck;
+    var sdk = byId('setSummaryDeepseekKey').value.trim();
+    if (sdk) payload.summary_deepseek_api_key = sdk;
+    var sck = byId('setSummaryCustomKey').value.trim();
+    if (sck) payload.summary_custom_llm_api_key = sck;
+    var slk = byId('setSummaryLocalKey').value.trim();
+    if (slk) payload.summary_local_llm_api_key = slk;
     try {
       byId('settingsStatus').textContent = '正在保存…';
       var s = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
@@ -1217,6 +1247,19 @@
       toast('已清除第三方中转 API Key');
     } catch (e) { toast('清除失败：' + e.message); }
   }
+
+  async function clearSummaryKey(flag, label) {
+    if (!confirm('确定要清除已保存的' + label + '吗？')) return;
+    try {
+      var body = {}; body[flag] = true;
+      state.settings = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      fillSettingsForm(state.settings);
+      toast('已清除' + label);
+    } catch (e) { toast('清除失败：' + e.message); }
+  }
+  function clearSummaryDeepseekKey() { return clearSummaryKey('clear_summary_deepseek_api_key', '总结 DeepSeek API Key'); }
+  function clearSummaryCustomKey() { return clearSummaryKey('clear_summary_custom_llm_api_key', '总结中转 API Key'); }
+  function clearSummaryLocalKey() { return clearSummaryKey('clear_summary_local_llm_api_key', '总结本地 API Key'); }
 
   async function resolveConflict(unitId, choice, itemEl) {
     var text = '';
@@ -1332,6 +1375,9 @@
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
     byId('btnClearCustomKey').addEventListener('click', clearCustomKey);
+    byId('btnClearSummaryDeepseekKey').addEventListener('click', clearSummaryDeepseekKey);
+    byId('btnClearSummaryCustomKey').addEventListener('click', clearSummaryCustomKey);
+    byId('btnClearSummaryLocalKey').addEventListener('click', clearSummaryLocalKey);
     byId('setTranslationProvider').addEventListener('change', syncProviderDetails);
     byId('setSummaryProvider').addEventListener('change', syncProviderDetails);
     byId('setAsrCount').addEventListener('change', function () {

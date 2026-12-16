@@ -69,7 +69,7 @@ def _call_map(chunk: list[tuple[int, dict[str, Any]]], settings: dict[str, Any],
     prompt = f'这是第 {part}/{total} 段转写文本：\n' + _cue_lines(chunk)
     out = chat(settings, [{'role': 'system', 'content': SYSTEM_MAP},
                           {'role': 'user', 'content': prompt}],
-               max_tokens=3000, provider=provider)
+               max_tokens=3000, provider=provider, purpose='summary')
     try:
         data = extract_json(out)
         if isinstance(data, dict):
@@ -210,7 +210,7 @@ def summarize_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
     notes_blob = json.dumps({'source_label': source_label, 'notes': notes}, ensure_ascii=False)
     out = chat(settings, [{'role': 'system', 'content': SYSTEM_FINAL},
                           {'role': 'user', 'content': notes_blob}],
-               max_tokens=3500, provider=provider)
+               max_tokens=3500, provider=provider, purpose='summary')
     try:
         raw = extract_json(out)
     except Exception:

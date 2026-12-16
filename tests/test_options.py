@@ -18,7 +18,10 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(o['asr_count'], 2)
         self.assertTrue(o['asr_compare'])
         self.assertEqual(o['translation_provider'], 'local')
+        self.assertEqual(o['summary_provider'], 'deepseek')  # legacy 'inherit' -> summary's own DeepSeek config
         self.assertEqual(normalize_batch_options({'translation_provider': 'nonsense'})['translation_provider'], 'deepseek')
+        self.assertEqual(normalize_batch_options({'summary_provider': 'custom'})['summary_provider'], 'custom')
+        self.assertEqual(normalize_batch_options({'summary_provider': 'chickenrice'})['summary_provider'], 'deepseek')
 
     def test_defaults(self):
         s = dict(DEFAULT_SETTINGS)
@@ -66,6 +69,32 @@ class OptionTests(unittest.TestCase):
             self.assertIsNotNone(provider_problem(s, 'chickenrice'))
         with patch('app.asr_models.chickenrice_model', return_value={'id': 'fw__x'}):
             self.assertIsNone(provider_problem(s, 'chickenrice'))
+
+    def test_provider_problem_summary_is_independent(self):
+        s = dict(DEFAULT_SETTINGS)
+        # Translation keys do not satisfy the summary provider.
+        self.assertIsNotNone(provider_problem(s, 'deepseek'))
+        s['deepseek_api_key'] = 'translation-key'
+        self.assertIsNone(provider_problem(s, 'deepseek'))
+        self.assertIsNotNone(provider_problem(s, 'deepseek', purpose='summary'))
+        s['summary_deepseek_api_key'] = 'summary-key'
+        self.assertIsNone(provider_problem(s, 'deepseek', purpose='summary'))
+        # custom: translation config is independent from summary config.
+        s['custom_llm_base_url'] = 'https://relay.example/v1'
+        s['custom_llm_model'] = 'relay-model'
+        self.assertIsNone(provider_problem(s, 'custom'))
+        self.assertIsNotNone(provider_problem(s, 'custom', purpose='summary'))
+        s['summary_custom_llm_base_url'] = 'https://summary-relay.example/v1'
+        s['summary_custom_llm_model'] = 'summary-model'
+        self.assertIsNone(provider_problem(s, 'custom', purpose='summary'))
+        # local: translation model name does not configure summary.
+        s['local_llm_model'] = 'translation-local'
+        self.assertIsNone(provider_problem(s, 'local'))
+        self.assertIsNotNone(provider_problem(s, 'local', purpose='summary'))
+        s['summary_local_llm_model'] = 'summary-local'
+        self.assertIsNone(provider_problem(s, 'local', purpose='summary'))
+        # chickenrice is not a summary provider.
+        self.assertIsNotNone(provider_problem(s, 'chickenrice', purpose='summary'))
 
     def test_translate_conflict_choices(self):
         c = {'units': [

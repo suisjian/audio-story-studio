@@ -62,7 +62,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'asr_compare': True,            # only meaningful when asr_count == 2
     'translation_provider': 'deepseek',  # deepseek | custom | local | chickenrice | none
     'do_summary': True,
-    'summary_provider': 'inherit',  # inherit | deepseek | custom | local
+    'summary_provider': 'deepseek',  # independent summary API: deepseek | custom | local
+    # Independent summary API config (NOT shared with translation's API keys).
+    'summary_deepseek_api_key': '',
+    'summary_deepseek_base_url': 'https://api.deepseek.com',
+    'summary_deepseek_model': 'deepseek-v4-flash',
+    'summary_deepseek_temperature': 0.2,
+    'summary_custom_llm_base_url': '',
+    'summary_custom_llm_model': '',
+    'summary_custom_llm_api_key': '',
+    'summary_custom_llm_temperature': 0.2,
+    'summary_local_llm_base_url': 'http://127.0.0.1:11434/v1',
+    'summary_local_llm_model': '',
+    'summary_local_llm_api_key': '',
+    'summary_local_llm_temperature': 0.2,
     'local_llm_base_url': 'http://127.0.0.1:11434/v1',
     'local_llm_model': '',
     'local_llm_api_key': '',
@@ -163,16 +176,44 @@ def init_settings() -> dict[str, Any]:
     return settings
 
 
+def _migrate_summary_settings(data: dict[str, Any], raw: dict[str, Any]) -> None:
+    """Seed the independent summary API config once from legacy shared settings.
+
+    Older versions let summary reuse translation's LLM settings (summary_provider
+    'inherit' or the same deepseek/custom/local config).  The first time a
+    settings file without summary_* fields is loaded, copy the old values into
+    the summary-specific keys; from then on the two configs are fully separate.
+    """
+    if 'summary_deepseek_api_key' not in raw:
+        data['summary_deepseek_api_key'] = str(data.get('deepseek_api_key') or '')
+        data['summary_deepseek_base_url'] = data.get('deepseek_base_url') or data['summary_deepseek_base_url']
+        data['summary_deepseek_model'] = data.get('deepseek_model') or data['summary_deepseek_model']
+        data['summary_deepseek_temperature'] = data.get('deepseek_temperature', data['summary_deepseek_temperature'])
+        data['summary_custom_llm_base_url'] = str(data.get('custom_llm_base_url') or '')
+        data['summary_custom_llm_model'] = str(data.get('custom_llm_model') or '')
+        data['summary_custom_llm_api_key'] = str(data.get('custom_llm_api_key') or '')
+        data['summary_custom_llm_temperature'] = data.get('custom_llm_temperature', data['summary_custom_llm_temperature'])
+        data['summary_local_llm_base_url'] = data.get('local_llm_base_url') or data['summary_local_llm_base_url']
+        data['summary_local_llm_model'] = str(data.get('local_llm_model') or '')
+        data['summary_local_llm_api_key'] = str(data.get('local_llm_api_key') or '')
+        data['summary_local_llm_temperature'] = data.get('local_llm_temperature', data['summary_local_llm_temperature'])
+    if data.get('summary_provider') not in ('deepseek', 'custom', 'local'):
+        data['summary_provider'] = 'deepseek'
+
+
 def load_settings() -> dict[str, Any]:
     with _lock:
         data: dict[str, Any] = dict(DEFAULT_SETTINGS)
+        raw: dict[str, Any] = {}
         try:
             if SETTINGS_FILE.exists():
-                raw = json.loads(SETTINGS_FILE.read_text(encoding='utf-8'))
-                if isinstance(raw, dict):
+                loaded = json.loads(SETTINGS_FILE.read_text(encoding='utf-8'))
+                if isinstance(loaded, dict):
+                    raw = loaded
                     data.update(raw)
         except Exception:
             pass
+        _migrate_summary_settings(data, raw)
         return _resolve_portable_paths(data)
 
 
@@ -198,13 +239,21 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     ckey = s.pop('custom_llm_api_key', '') or ''
     s['custom_llm_api_key_set'] = bool(ckey)
     s['custom_llm_api_key_hint'] = ('***' + ckey[-4:]) if ckey else ''
+    # Independent summary API keys: mask them too so they never reach the frontend.
+    for field, shown in (('summary_deepseek_api_key', 'summary_deepseek_api_key'),
+                         ('summary_custom_llm_api_key', 'summary_custom_llm_api_key'),
+                         ('summary_local_llm_api_key', 'summary_local_llm_api_key')):
+        skey = s.pop(field, '') or ''
+        s[shown + '_set'] = bool(skey)
+        s[shown + '_hint'] = ('***' + skey[-4:]) if skey else ''
     return s
 
 
 def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
     settings = load_settings()
     for key, value in payload.items():
-        if key in ('deepseek_api_key', 'local_llm_api_key', 'custom_llm_api_key'):
+        if key in ('deepseek_api_key', 'local_llm_api_key', 'custom_llm_api_key',
+                   'summary_deepseek_api_key', 'summary_custom_llm_api_key', 'summary_local_llm_api_key'):
             if value:  # empty means keep the existing key
                 settings[key] = str(value).strip()
             continue
@@ -216,6 +265,12 @@ def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
         settings['local_llm_api_key'] = ''
     if payload.get('clear_custom_api_key'):
         settings['custom_llm_api_key'] = ''
+    if payload.get('clear_summary_deepseek_api_key'):
+        settings['summary_deepseek_api_key'] = ''
+    if payload.get('clear_summary_custom_llm_api_key'):
+        settings['summary_custom_llm_api_key'] = ''
+    if payload.get('clear_summary_local_llm_api_key'):
+        settings['summary_local_llm_api_key'] = ''
     for k, v in normalize_batch_options(settings).items():
         settings[k] = v
     save_settings(settings)
@@ -244,9 +299,11 @@ def normalize_batch_options(opts: dict[str, Any] | None) -> dict[str, Any]:
     tp = str(o.get('translation_provider') or 'deepseek')
     if tp not in ('deepseek', 'custom', 'local', 'chickenrice', 'none'):
         tp = 'deepseek'
-    sp = str(o.get('summary_provider') or 'inherit')
-    if sp not in ('inherit', 'deepseek', 'custom', 'local'):
-        sp = 'inherit'
+    # Summary API is independent of translation; legacy 'inherit' maps to the
+    # summary's own DeepSeek config (deepseek).
+    sp = str(o.get('summary_provider') or 'deepseek')
+    if sp not in ('deepseek', 'custom', 'local'):
+        sp = 'deepseek'
     return {
         'asr_count': count,
         'asr_compare': compare,
@@ -263,7 +320,7 @@ def batch_options_from_settings(settings: dict[str, Any] | None = None) -> dict[
         'asr_compare': s.get('asr_compare', True),
         'translation_provider': s.get('translation_provider', 'deepseek'),
         'do_summary': s.get('do_summary', True),
-        'summary_provider': s.get('summary_provider', 'inherit'),
+        'summary_provider': s.get('summary_provider', 'deepseek'),
     })
 
 
