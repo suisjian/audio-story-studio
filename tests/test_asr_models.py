@@ -1,0 +1,85 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from app import asr_models
+from app.asr_runner import worker_config
+from app.config import DEFAULT_SETTINGS
+from app.consensus import units_for_engine
+from app.vram import estimate_model_vram
+
+
+class AsrModelDiscoveryTests(unittest.TestCase):
+    def _make_tree(self, root: Path):
+        q = root / 'Qwen3-ASR-Custom'
+        q.mkdir(parents=True)
+        (q / 'config.json').write_text(
+            '{"model_type":"qwen3_asr","thinker_config":{"model_type":"qwen3_asr"}}', encoding='utf-8')
+        (q / 'model.safetensors').write_bytes(b'0' * 2048)
+        a = root / 'Qwen3-ForcedAligner-X'
+        a.mkdir()
+        (a / 'config.json').write_text(
+            '{"model_type":"qwen3_asr","thinker_config":{"model_type":"qwen3_forced_aligner"}}', encoding='utf-8')
+        (root / 'whisper-turbo.pt').write_bytes(b'1' * 2048)
+        (root / 'nested').mkdir()
+        (root / 'nested' / 'tiny-model.pt').write_bytes(b'2' * 2048)
+
+    def test_discover_custom_models_and_skip_aligner(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._make_tree(root)
+            settings = {'qwen_asr_dir': str(root / 'missing-qwen'), 'whisper_model_path': str(root / 'missing.pt'),
+                        'custom_models_dir': str(root)}
+            models = asr_models.discover_models(settings, models_dir_override=root)
+            by_id = {m['id']: m for m in models}
+            self.assertEqual(models[0]['id'], 'qwen3')
+            self.assertEqual(models[1]['id'], 'whisper')
+            custom = [m for m in models if m.get('custom')]
+            self.assertEqual(len(custom), 3)
+            self.assertFalse(any('ForcedAligner' in m['label'] for m in models))
+            self.assertTrue(any(m['backend'] == 'qwen3' and 'Qwen3-ASR-Custom' in m['label'] for m in custom))
+            self.assertEqual(sum(1 for m in custom if m['backend'] == 'whisper'), 2)
+            self.assertEqual(asr_models.engine_ids(settings), [m['id'] for m in asr_models.discover_models(settings, models_dir_override=root)])
+            self.assertEqual(asr_models.backend_for(custom[0]['id'], settings), custom[0]['backend'])
+
+    def test_units_for_custom_engine_uses_payload_backend(self):
+        payload = {'backend': 'qwen3', 'text': 'abc', 'items': [{'start': 0, 'end': 1, 'text': 'ab'}]}
+        units = units_for_engine(payload, 'qwen3__custom-abc123', 5.0)
+        self.assertEqual(len(units), 1)
+        self.assertEqual(units[0]['text'], 'ab')
+        # Pre-feature payload without backend keeps old behavior.
+        old = {'segments': [{'start': 0, 'end': 1, 'text': 'hello'}]}
+        self.assertEqual(units_for_engine(old, 'whisper', 5.0)[0]['text'], 'hello')
+
+    def test_worker_config_uses_custom_model_path_and_backend(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._make_tree(root)
+            s = dict(DEFAULT_SETTINGS)
+            s.update({'custom_models_dir': str(root), 'qwen_asr_dir': str(root / 'missing'),
+                      'whisper_model_path': str(root / 'missing.pt'), 'qwen_aligner_dir': '',
+                      'qwen_device': 'cuda', 'whisper_device': 'cuda', 'qwen_batch_size': 3})
+            models = asr_models.discover_models(s)
+            q = next(m for m in models if m.get('custom') and m['backend'] == 'qwen3')
+            w = next(m for m in models if m.get('custom') and m['backend'] == 'whisper')
+            qc = worker_config(q['id'], s)
+            self.assertEqual(qc['qwen_asr_dir'], q['path'])
+            self.assertEqual(qc['qwen_batch_size'], 3)
+            wc = worker_config(w['id'], s)
+            self.assertEqual(wc['whisper_model_path'], w['path'])
+
+    def test_vram_estimate_uses_real_model_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'foo.pt').write_bytes(b'x' * (20 * 1024 * 1024))
+            settings = {'whisper_model_path': '', 'qwen_asr_dir': '', 'custom_models_dir': str(root),
+                        'qwen_aligner_dir': '', 'qwen_batch_size': 4}
+            models = asr_models.discover_models(settings)
+            w = next(m for m in models if m.get('custom') and m['backend'] == 'whisper')
+            est = estimate_model_vram(w['id'], settings)
+            self.assertIsNotNone(est)
+            self.assertGreater(est, 900)
+
+
+if __name__ == '__main__':
+    unittest.main()

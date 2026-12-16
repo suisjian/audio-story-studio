@@ -33,14 +33,27 @@ def _clock(sec: float) -> str:
     return f'{m:02d}:{s:02d}'
 
 
+def _asr_title(payload: dict[str, Any], backend: str) -> str:
+    model = str(payload.get('model') or '').strip()
+    name = re.split(r'[\\/]', model)[-1] if model else ''
+    if backend == 'qwen3':
+        if name and name.lower() != 'qwen3-asr-1.7b':
+            return 'Qwen3-ASR · ' + name + ' 识别结果'
+        return 'Qwen3-ASR 1.7B 识别结果'
+    if backend == 'whisper':
+        if name and name.lower() not in ('large-v3', 'large-v3.pt'):
+            return 'Whisper · ' + name.rsplit('.', 1)[0] + ' 识别结果'
+        return 'Whisper large-v3 识别结果'
+    return 'ASR 识别结果'
+
+
 def build_asr_docx(payload: dict[str, Any], source_name: str = '') -> bytes:
     """Return a .docx binary for a Qwen3-ASR or Whisper result dict."""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
 
     backend = str(payload.get('backend') or 'asr')
-    title = 'Qwen3-ASR 1.7B 识别结果' if backend == 'qwen3' else (
-        'Whisper large-v3 识别结果' if backend == 'whisper' else 'ASR 识别结果')
+    title = _asr_title(payload, backend)
     items = payload.get('items') if backend == 'qwen3' else payload.get('segments')
     items = items or []
 

@@ -39,16 +39,18 @@
       <div class="hero-note">本地运行 · 只有翻译与总结会发到 DeepSeek</div>
     </div>
 
-    <div id="dropzone" class="dropzone" tabindex="0" aria-label="拖入音频文件夹">
+    <div id="dropzone" class="dropzone" tabindex="0" aria-label="拖入音频文件或文件夹">
       <div class="drop-art" aria-hidden="true">
         <svg viewBox="0 0 120 90" width="120" height="90">
           <path d="M14 55h92M24 39h72M34 23h52" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".25"/>
           <path d="M28 53v12M42 45v26M56 34v40M70 42v30M84 48v20" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
         </svg>
       </div>
-      <h2>拖入整个音频文件夹</h2>
-      <p>浏览器会选中文件夹里的音频并上传到本机 data 目录。</p>
+      <h2>拖入音频文件或文件夹</h2>
+      <p>单个音频、多个音频、整个文件夹都可以；也可以点下方按钮选择。</p>
       <button class="btn light" id="btnChooseDir" type="button">选择文件夹</button>
+      <button class="btn light" id="btnChooseFile" type="button">选择音频文件</button>
+      <input id="fileInput" type="file" accept="audio/*,.mp4,.mkv,.m4v,.webm" multiple hidden>
       <input id="dirInput" type="file" webkitdirectory multiple hidden>
       <p class="drop-small">文件很大？用下方的「本机路径」直接扫描，不复制原文件。</p>
     </div>
@@ -116,10 +118,7 @@
 
     <div class="batch-options" id="batchApplyAsr">
       <div class="bo-title">一键应用整批 ASR 字幕</div>
-      <div class="bo-grid">
-        <button class="btn small" id="btnApplyQwenBatch" type="button">整批应用 Qwen3 字幕</button>
-        <button class="btn small" id="btnApplyWhisperBatch" type="button">整批应用 Whisper 字幕</button>
-      </div>
+      <div class="bo-grid" id="batchApplyAsrButtons"></div>
       <p class="bo-hint">把本批所有待确认冲突统一采用所选 ASR 的原文，并直接开始重新翻译与总结（会覆盖本批已有的人工冲突选择）。</p>
     </div>
 
@@ -192,7 +191,12 @@
             <option value="whisper">Whisper large-v3</option>
           </select>
         </label>
-        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可以分别选择不同引擎。只跑一个 ASR、不做校验时，把下方“默认处理流程”的 ASR 次数设为 1。修改角色只对之后新建/重算的共识生效，已有批次的共识不会自动翻转。</p>
+        <div class="form-line">
+          <button class="btn tiny ghost" id="btnRefreshModels" type="button">刷新自定义模型</button>
+          <span class="muted small" id="asrModelHint"></span>
+        </div>
+        <div class="vram-hint" id="asrVramHint"></div>
+        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可以分别选择不同引擎/模型。只跑一个 ASR、不做校验时，把下方“默认处理流程”的 ASR 次数设为 1。修改角色只对之后新建/重算的共识生效，已有批次的共识不会自动翻转。把 Whisper .pt 或 Qwen3-ASR 模型目录放进软件 models 文件夹，打开设置会自动识别为新的选项。</p>
       </div>
       <div class="form-section">
         <h3>默认处理流程（用于新批次）</h3>
@@ -239,11 +243,18 @@
           <label class="field"><span>Qwen3-ASR 模型目录</span><input id="setQwenDir" type="text"></label>
           <label class="field"><span>ForcedAligner 模型目录</span><input id="setAlignerDir" type="text"></label>
         </div>
+        <label class="field"><span>自定义模型目录（留空 = 软件 models 文件夹；也可填外部目录）</span><input id="setModelsDir" type="text" placeholder="留空使用软件根目录的 models"></label>
+        <p class="muted small">自动识别规则：<code>*.pt</code> 识别为 Whisper 模型；含 <code>config.json</code> 且 model_type 为 qwen3_asr 的目录识别为 Qwen3-ASR 模型（ForcedAligner 会被排除）。识别出来的模型会出现在上面的“主 ASR / 校验 ASR”下拉里。</p>
         <div class="two-col">
           <label class="field"><span>Qwen3 运行设备</span>
-            <select id="setQwenDevice"><option value="cuda">CUDA（显存，推荐）</option><option value="cpu">CPU（系统内存，慢）</option></select>
+            <select id="setQwenDevice"><option value="cuda">CUDA（显存，推荐）</option><option value="cpu">CPU（系统内存，慢；仅明确选择才会用）</option></select>
           </label>
           <label class="field"><span>Qwen3 显存批大小（1–8，显存不够就调小）</span><input id="setQwenBatch" type="number" min="1" max="8" step="1"></label>
+        </div>
+        <div class="two-col">
+          <label class="field"><span>Whisper 运行设备</span>
+            <select id="setWhisperDevice"><option value="cuda">CUDA（显存，推荐）</option><option value="cpu">CPU（系统内存，慢；仅明确选择才会用）</option></select>
+          </label>
         </div>
         <div class="two-col">
           <label class="field"><span>ffmpeg.exe</span><input id="setFfmpeg" type="text"></label>

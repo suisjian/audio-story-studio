@@ -82,7 +82,11 @@ def _units_from_qwen(payload: dict[str, Any], duration: float) -> list[dict[str,
 
 
 def units_for_engine(payload: dict[str, Any], engine: str, duration: float) -> list[dict[str, Any]]:
-    if engine == 'qwen3':
+    # Custom discovered models keep their underlying backend kind in payload['backend'].
+    backend = str(payload.get('backend') or '').strip().lower()
+    if backend not in ('qwen3', 'whisper'):
+        backend = 'qwen3' if engine == 'qwen3' else 'whisper'
+    if backend == 'qwen3':
         return _units_from_qwen(payload, duration)
     units: list[dict[str, Any]] = []
     for s in payload.get('segments') or []:

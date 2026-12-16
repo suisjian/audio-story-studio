@@ -31,15 +31,54 @@ def emit(**kw):
     print(json.dumps(kw, ensure_ascii=False), flush=True)
 
 
+def _resolve_vram_device(torch, wanted, label):
+    """Return a CUDA device; never silently fall back to system RAM / CPU."""
+    want = str(wanted or 'cuda').strip().lower()
+    if want == 'cpu':
+        return 'cpu'
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            label + ' 配置为使用显存，但当前 ASR 环境没有可用的 CUDA 设备。已禁止静默退回系统内存/CPU：'
+            '请检查显卡驱动/CUDA，或在设置 → 高级里明确选择 CPU（会很慢）。')
+    if not want.startswith('cuda'):
+        want = 'cuda'
+    return want
+
+
+def _cuda_mem_mb(torch):
+    try:
+        free, total = torch.cuda.mem_get_info()
+        alloc = torch.cuda.memory_allocated()
+        return {'vram_free_mb': round(free / 1048576), 'vram_total_mb': round(total / 1048576),
+                'vram_allocated_mb': round(alloc / 1048576)}
+    except Exception:
+        return {}
+
+
 def _load_whisper(cfg):
     import whisper
     import torch
     path = cfg.get('whisper_model_path') or 'large-v3'
-    device = cfg.get('whisper_device') or 'cuda'
-    if device == 'cuda' and not torch.cuda.is_available():
-        device = 'cpu'
-    model = whisper.load_model(path, device=device)
-    return {'model': model, 'device': device, 'torch': torch}
+    device = _resolve_vram_device(torch, cfg.get('whisper_device'), 'Whisper')
+    if device != 'cpu':
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+    try:
+        model = whisper.load_model(path, device=device)
+    except Exception as e:
+        raise RuntimeError('Whisper 加载失败（若为显存不足，请降低并行/关闭占显存程序）：' + str(e))
+    actual = device
+    try:
+        actual = str(next(model.parameters()).device)
+    except Exception:
+        pass
+    if device != 'cpu' and not actual.startswith('cuda'):
+        raise RuntimeError('Whisper 未加载到显存（实际设备: %s）；已禁止继续使用系统内存。' % actual)
+    out = {'model': model, 'device': actual, 'torch': torch}
+    out.update(_cuda_mem_mb(torch))
+    return out
 
 
 def _run_whisper(job, cfg, ctx):
@@ -107,9 +146,13 @@ def _load_qwen(cfg):
     if not path:
         raise RuntimeError('qwen_asr_dir 未配置')
     want = str(cfg.get('qwen_device') or 'cuda').strip().lower()
-    device = 'cpu'
-    if want and want != 'cpu' and torch.cuda.is_available():
-        device = want if want.startswith('cuda:') else 'cuda:0'
+    device = _resolve_vram_device(torch, want, 'Qwen3-ASR')
+    if device != 'cpu':
+        device = device if device.startswith('cuda:') else 'cuda:0'
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
     kw = {'max_inference_batch_size': int(cfg.get('qwen_batch_size') or 8), 'max_new_tokens': int(cfg.get('qwen_max_new_tokens') or 512)}
     aligner_kw = None
     if device != 'cpu':
@@ -119,9 +162,14 @@ def _load_qwen(cfg):
         dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
         kw.update({'device_map': device, 'dtype': dtype})
         aligner_kw = {'device_map': device, 'dtype': dtype}
-    model = Qwen3ASRModel.from_pretrained(path, forced_aligner=aligner,
-                                          forced_aligner_kwargs=aligner_kw, **kw)
-    return {'model': model, 'device': device}
+    try:
+        model = Qwen3ASRModel.from_pretrained(path, forced_aligner=aligner,
+                                              forced_aligner_kwargs=aligner_kw, **kw)
+    except Exception as e:
+        raise RuntimeError('Qwen3-ASR 加载失败（若为显存不足，请降低 qwen_batch_size / 关闭占显存程序）：' + str(e))
+    out = {'model': model, 'device': device}
+    out.update(_cuda_mem_mb(torch))
+    return out
 
 
 def _run_qwen(job, cfg, ctx):

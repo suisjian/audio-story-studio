@@ -26,6 +26,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'whisper_device': 'cuda',
     'qwen_asr_dir': '',
     'qwen_aligner_dir': '',
+    'custom_models_dir': '',       # empty = <app>/models (auto-discover Whisper .pt + Qwen3-ASR dirs)
     'qwen_device': 'cuda',
     'qwen_batch_size': 4,
     'deepseek_api_key': '',

@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from . import asr_models
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = ROOT / 'asr_worker.py'
 
@@ -18,14 +20,16 @@ def worker_config(engine: str, settings: dict[str, Any]) -> dict[str, Any]:
         'language': settings.get('source_language') or 'auto',
         'initial_prompt': settings.get('asr_initial_prompt') or '',
     }
-    if engine == 'whisper':
+    spec = asr_models.get_model(engine, settings) or {}
+    backend = str(spec.get('backend') or engine)
+    if backend == 'whisper':
         cfg.update({
-            'whisper_model_path': settings.get('whisper_model_path') or '',
+            'whisper_model_path': spec.get('path') or settings.get('whisper_model_path') or '',
             'whisper_device': settings.get('whisper_device') or 'cuda',
         })
-    if engine == 'qwen3':
+    if backend == 'qwen3':
         cfg.update({
-            'qwen_asr_dir': settings.get('qwen_asr_dir') or '',
+            'qwen_asr_dir': spec.get('path') or settings.get('qwen_asr_dir') or '',
             'qwen_aligner_dir': settings.get('qwen_aligner_dir') or '',
             'qwen_device': settings.get('qwen_device') or 'cuda',
             'qwen_batch_size': max(1, min(8, int(settings.get('qwen_batch_size') or 4))),
@@ -44,7 +48,8 @@ def run_engine(batch_id: str, engine: str, jobs: list[dict[str, Any]], settings:
     """
     mdir = Path(manifest_dir)
     mdir.mkdir(parents=True, exist_ok=True)
-    manifest = {'backend': engine, 'config': worker_config(engine, settings), 'jobs': jobs}
+    backend = asr_models.backend_for(engine, settings) or engine
+    manifest = {'backend': backend, 'engine': engine, 'config': worker_config(engine, settings), 'jobs': jobs}
     mpath = mdir / f'_asr_{engine}_manifest.json'
     mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
 

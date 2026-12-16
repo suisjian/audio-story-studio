@@ -55,13 +55,23 @@
 - Qwen3-ASR-1.7B 和 ForcedAligner-0.6B 现在通过 device_map=cuda:0 加载到显卡，dtype=bf16（显卡不支持 bf16 时用 fp16），和 Whisper 一样用显存。
 - 之前没有传 device_map，Transformers 默认把约 7GB 权重加载进系统内存，CPU 识别一段 458 秒音频用了 329 秒；CUDA 后 955 秒音频只用 42.8 秒识别（总耗时 56 秒）。
 - 新增设置 qwen_device（默认 cuda，可在设置 → 高级里切到 cpu）和 qwen_batch_size（默认 4；原先固定 8，在 16GB 显存上长音频会接近 OOM；显存不够可降到 1–2）。
-- 如果没有可用 CUDA 或 qwen_device=cpu，会自动回退到原来的 CPU 加载方式，不会报错。
+- ASR 只加载到 CUDA 显存：`qwen_device` / `whisper_device` 默认都是 `cuda`。现在如果 CUDA 不可用或显存加载失败，worker 会**明确报错**，不再静默退回系统内存/CPU；只有你在高级设置里明确选 CPU 才会走 CPU（并显示警告）。
+- 新增显存预检：设置页会显示显卡型号 / 总显存 / 当前空闲、所选模型的预估显存档位（轻/中/重）与峰值；超出本机显存或空闲显存可能不足时会显示 ⚠ 提示（也写进批次日志和 notice）。两种 ASR 是先后分 worker 加载的，不会同时占满显存。
 
 ### 主 ASR / 校验 ASR 分别选择
 
 - 设置 → 语言与 ASR 引擎现在有两个独立下拉：“主 ASR（字幕时间轴锚点）”和“校验 ASR（对照）”，可以分别选 Qwen3-ASR 或 Whisper；不再用两个复选框来推断副 ASR。
 - 新增设置 secondary_engine（默认空=自动：用另一个引擎；可选 qwen3 / whisper）。若主/校验选了同一个引擎会阻止保存并提示；要只跑一个 ASR 不校验，把“ASR 次数”设为 1。
 - 修改角色只影响之后新生成/重算的共识；已有 consensus 文件里保存的 primary_engine/secondary_engine 不会自动改。
+- 设置里的两个下拉不再写死只有 Qwen3 / Whisper 两项：自动发现的模型（见下）也会出现在下拉里。
+
+### 拖入单个/多个音频 + 自定义 ASR 模型自动识别 + 显存提示
+
+- 拖拽区现在支持单个音频、多个音频、整个文件夹（网页版走上传，桌面版通过 pywebview WebView2 的 DOM drop 事件拿真实路径，不经过上传）。也可以点“选择音频文件”用系统文件选择器选一个/多个。
+- 新增 `POST /api/batches/scan {paths:[...]}`（也可把 `path` 直接指向一个音频文件）：只扫描指定的文件，不会顺带扫描它所在文件夹里的其它音频；每条音频生成一个批次组，支持多个文件来自不同目录。
+- 自定义模型自动发现：`models` 文件夹（或设置里的 `custom_models_dir`，默认空=软件根目录 models；与 data 目录同级）中，`*.pt` 自动识别为 Whisper 模型；含 `config.json` 且 `thinker_config.model_type == qwen3_asr` 的目录自动识别为 Qwen3-ASR 模型（Qwen3-ForcedAligner 会被排除）。
+- 发现的模型会自动出现在“主 ASR / 校验 ASR”下拉里，选项标注“（自定义）”和约需显存；每个模型有稳定的、适合做文件名的 engine id（如 `whisper__large-v3-turbo-1a2b3c`）。设置页的“刷新自定义模型”会重新读取（改目录后先保存再刷新）。
+- 显存档位与并行条件：下拉/说明会显示每个模型的 VRAM 估算（轻≤4.5GB / 中≤8GB / 重）；设置页会按当前选择的模型和本机 GPU 显示显存警告；Qwen3 的 `qwen_batch_size` 也计入估算。超出本机显存 90%（超档）或空闲显存 < 估算峰值 + 512MB 时会提示。
 
 ### 软件内文档查看器 + Word 导出（修复桌面版点击输出卡死）
 
@@ -88,7 +98,7 @@
 ### 一键应用 ASR 字幕 + 字幕自动写到音频文件夹
 
 - 冲突区上方新增“一键应用整份 ASR 字幕”按钮：主 ASR 的引擎一个、校验 ASR 的引擎一个；点击后会确认“覆盖人工选择”，然后本组全部 needs_review 冲突统一采用该引擎的候选文本，清空待确认队列，并自动继续翻译、总结。
-- 批次顶部新增“整批应用 Qwen3 字幕” / “整批应用 Whisper 字幕”：对全批所有有冲突的组做同样的事，并自动开始继续处理。
+- 批次顶部新增动态的“整批应用 <ASR> 字幕”按钮：按本批实际用到的 ASR 模型生成（双 ASR 会有两个，自定义模型也会列出）；点哪个就给全批所有有冲突的组统一采用该 ASR，并自动开始继续处理。
 - 每个组处理完成（以及组详情里的“保存到音频文件夹”）时，会把最终字幕写到每个源音频所在目录（重复音频的每个成员目录都写）：
   `<音频同名>.original.srt`（原文字幕）、`<音频同名>.zh.srt`（中文翻译）、`<音频同名>.bilingual.srt`（双语）。
 - `group.exported_subtitles` 记录文件/目录与时间，页面的“音频文件夹内的字幕”区会列出实际写入路径；`POST /api/batches/{bid}/groups/{gid}/export-subtitles` 可手动重写。
@@ -101,12 +111,13 @@
 - AudioStoryStudioDesktop.exe 是真正的桌面窗口版：双击后弹出一个应用窗口（窗口模式、没有黑控制台），不打开浏览器，不监听 8787 或任何端口。
   窗口用 pywebview（Edge WebView2，Windows 自带运行时）渲染，HTML/CSS/JS 已内联；所有业务调用经
   window.pywebview.api → DesktopApi.http_request → FastAPI TestClient（ASGI 进程内调用），没有本地 HTTP 接口。
-- 使用差异：选文件夹走系统文件夹对话框（点击绿色区域、“选择文件夹”或“浏览…”都会弹），
-  选完直接扫描本机路径，不复制文件；网页版那种“拖入文件夹上传”在桌面版不支持（拖入会提示改用选择文件夹）。
+- 使用差异：选文件夹走系统文件夹对话框（点击绿色区域、“选择文件夹”或“浏览…”都会弹），选完直接扫描本机路径，不复制文件。
+  桌面版也支持把单个音频、多个音频或文件夹拖到拖拽区（pywebview 的 WebView2 DOM drop 事件会给出真实路径，直接按 `paths` 建批次）；也可点“选择音频文件”。
   其余设置、批次选项、冲突中文对照、裁决、继续处理、日志、下载等与网页版一致。
 - 桌面版“▶ 试听此段”：点击后由进程内 bridge 用 ffmpeg 从原音频截取该冲突前后少量缓冲的
   16k 单声道 WAV（最多 60 秒），以 data URL 交给 audio 控件；不经过 HTTP。
   网页版仍然播放整文件并 Range 跳转。
+- 桌面版已加 Windows 命名互斥锁（单实例）：已有 AudioStoryStudio 窗口时再次双击 exe 会提示“已经在运行中”，不会出现两个窗口同时读写同一份 data；只有 `--smoke-test` 会跳过该锁。
 - exe 中包含 pywebview/pythonnet 等窗口依赖；Windows 需要 WebView2 Runtime（Win11 自带；这台机器已实测可用）。
   模型、ASR Python 环境和 ffmpeg 同样不包含，仍从 data/settings.json 的路径读取。
 - 重新打包：双击 build_desktop.cmd（等价于 .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean
@@ -275,7 +286,7 @@ I:\翻译总结软件\
 ├─ AudioStoryStudio.exe  打包输出（gitignore；本地双击用）
 ├─ build/ dist/         PyInstaller 中间产物（gitignore）
 ├─ scripts\download_models.py
-├─ tests\               26 个 unittest
+├─ tests\               30 个 unittest
 ├─ data\                运行时（gitignore：设置、批次、上传、测试输入）
 ├─ models\              gitignore：Qwen3-ASR-1.7B、ForcedAligner-0.6B，约 6.2 GB
 ├─ .vendor\             gitignore：修复 qwen 导入的 Pillow 12.1.1，只复用旧环境时需要
@@ -336,10 +347,12 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 ## 设置项
 
 - source_language：源语言，默认 ja；可以 auto 让 Whisper 自动检测。
-- asr_engines：默认 ["whisper","qwen3"]；primary_engine 默认 qwen3。
+- asr_engines：默认 ["whisper","qwen3"]；primary_engine 默认 qwen3。自定义模型发现后会成为合法 engine id，例如 `whisper__large-v3-turbo-1a2b3c` / `qwen3__Qwen3-ASR-0.6B-123abc`。
+- custom_models_dir：自定义模型扫描目录，默认空 = 软件根目录 `models`；支持 Whisper `.pt` 和 Qwen3-ASR 目录，需含 `config.json` 且 thinker_config.model_type 为 qwen3_asr（ForcedAligner 自动排除）。
 - consensus_accept / consensus_minor：0.92 / 0.72（可在 data/settings.json 调）。
 - whisper_model_path、whisper_device：默认 cuda。
-- qwen_asr_dir、qwen_aligner_dir。
+- qwen_asr_dir、qwen_aligner_dir、qwen_device（默认 cuda）、qwen_batch_size（1–8）。
+- ASR 不再自动回退 CPU/系统内存：CUDA 不可用或显存 OOM 会在 worker 里明确报错（提示降低 qwen_batch_size/关闭占显存程序/换轻档模型）；模型显存档位与当前显存空闲预检会在设置页和批次日志显示。
 - deepseek_model（默认 deepseek-v4-flash）、deepseek_base_url、deepseek_api_key。
 - translate_batch_cues / translate_batch_chars、summary_chunk_chars。
 - 流程默认值：asr_count（1/2）、asr_compare、translation_provider（deepseek/local/none）、do_summary、summary_provider（inherit/deepseek/local）。
@@ -352,7 +365,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 ## 本地 HTTP 接口（调试用）
 
 - GET /api/settings、PUT /api/settings
-- POST /api/batches/scan {path, auto_process} —— 读本机文件夹
+- POST /api/batches/scan {path, auto_process} —— 读本机文件夹；path 也可以是单个音频文件；也接受 {paths:[音频/文件夹,...]}（拖入单/多音频）
 - POST /api/batches/create-upload {name} → POST /api/batches/{id}/upload?rel=... → POST /api/batches/{id}/scan-uploaded {auto_process}
 - GET /api/batches、GET /api/batches/{id}
 - GET /api/batches/{id}/groups/{gid} —— 组详情（consensus/story/conflicts/QA 等）
@@ -373,7 +386,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-26 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录。
+30 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算。
 
 已在本机做过端到端验证（data/test_input）：
 

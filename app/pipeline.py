@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import asr_models, config, vram
 from . import consensus as consensus_mod
 from . import dedupe
 from .audio_analysis import analyze_channels, prepare_wav
@@ -110,25 +110,53 @@ def _scan_batch(bid: str) -> bool:
     _set_progress(batch, 'scan', 0, 0, '正在扫描文件夹…')
     src = Path(batch['source'])
     store.log(bid, f'扫描开始: {src}')
-    if not src.exists() or not src.is_dir():
-        batch['status'] = 'failed'
-        batch['error'] = f'文件夹不存在: {src}'
-        store.save(batch)
-        return False
-    try:
-        # Uploaded batches live inside DATA_DIR, so don't skip the data tree for
-        # them; only path-scanned batches should ignore our own runtime folder.
-        extra_skip = [] if batch.get('kind') == 'upload' else [config.DATA_DIR]
-        files = dedupe.scan_audio_files(src, extra_skip=extra_skip)
-    except Exception as e:
-        batch['status'] = 'failed'
-        batch['error'] = f'扫描失败: {e}'
-        store.save(batch)
-        return False
+    explicit = [str(x) for x in (batch.get('file_paths') or []) if str(x).strip()]
+    if explicit:
+        # Single/multiple dropped audio files: scan only the explicit list, not
+        # the whole neighbouring folder.
+        files = []
+        try:
+            for sp in explicit:
+                p = Path(sp).expanduser()
+                if not p.is_file():
+                    continue
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    continue
+                if p.suffix.lower() not in dedupe.AUDIO_EXT or size < 1024:
+                    continue
+                try:
+                    rel = str(p.resolve().relative_to(src.resolve())).replace('\\', '/')
+                except Exception:
+                    rel = str(p.resolve())
+                files.append({'path': str(p.resolve()), 'rel': rel, 'size': size, 'name': p.name})
+            files.sort(key=lambda f: f['rel'].lower())
+        except Exception as e:
+            batch['status'] = 'failed'
+            batch['error'] = f'扫描失败: {e}'
+            store.save(batch)
+            return False
+    else:
+        if not src.exists() or not src.is_dir():
+            batch['status'] = 'failed'
+            batch['error'] = f'文件夹不存在: {src}'
+            store.save(batch)
+            return False
+        try:
+            # Uploaded batches live inside DATA_DIR, so don't skip the data tree for
+            # them; only path-scanned batches should ignore our own runtime folder.
+            extra_skip = [] if batch.get('kind') == 'upload' else [config.DATA_DIR]
+            files = dedupe.scan_audio_files(src, extra_skip=extra_skip)
+        except Exception as e:
+            batch['status'] = 'failed'
+            batch['error'] = f'扫描失败: {e}'
+            store.save(batch)
+            return False
     batch['stats']['files'] = len(files)
     if not files:
         batch['status'] = 'failed'
-        batch['error'] = '文件夹里没有找到支持的音频文件。'
+        batch['error'] = '没有找到支持的音频文件。'
         store.save(batch)
         return False
     _set_progress(batch, 'probe', 0, len(files), f'找到 {len(files)} 个音频，读取元数据与哈希…')
@@ -240,7 +268,8 @@ def _process_batch(bid: str) -> None:
         store.save(batch)
         return
 
-    available = [e for e in (settings.get('asr_engines') or []) if e in ('whisper', 'qwen3')]
+    valid_engine_ids = set(asr_models.engine_ids(settings))
+    available = [e for e in (settings.get('asr_engines') or []) if e in valid_engine_ids]
     if not available:
         batch['status'] = 'failed'
         batch['error'] = '没有启用任何 ASR 引擎。'
@@ -267,6 +296,18 @@ def _process_batch(bid: str) -> None:
     compare = bool(opts.get('asr_compare')) and asr_count == 2 and secondary is not None
     opts['asr_compare'] = compare
     engines = [primary] + ([secondary] if asr_count == 2 and secondary else [])
+    try:
+        pf = vram.preflight(settings, engines)
+        for w in pf.get('warnings') or []:
+            store.log(bid, '显存提示: ' + w)
+        for n in pf.get('notes') or []:
+            store.log(bid, '显存说明: ' + n)
+        if pf.get('warnings'):
+            batch['notice'] = '显存提醒：' + '；'.join(pf['warnings'])
+        batch['vram_check'] = {'gpu': pf.get('gpu'), 'peak_estimate_mb': pf.get('peak_estimate_mb'),
+                               'warnings': pf.get('warnings') or []}
+    except Exception as e:
+        store.log(bid, '显存预检失败: ' + str(e))
     trans_provider = opts.get('translation_provider') or 'deepseek'
     do_summary = bool(opts.get('do_summary', True))
     sum_setting = opts.get('summary_provider') or 'inherit'
@@ -328,7 +369,10 @@ def _process_batch(bid: str) -> None:
             typ = ev.get('event')
             if typ == 'loaded':
                 _dev = (' [' + str(ev.get('device')) + ']') if ev.get('device') else ''
-                store.log(bid, f'{engine} 模型已载入: {ev.get("model")}{_dev}')
+                _mem = ''
+                if ev.get('vram_allocated_mb') is not None:
+                    _mem = f' · 显存 {ev.get("vram_allocated_mb")} MiB'
+                store.log(bid, f'{engine} 模型已载入: {ev.get("model")}{_dev}{_mem}')
                 _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'],
                               f'{engine} 模型已载入，开始识别…')
             elif typ == 'job_done':

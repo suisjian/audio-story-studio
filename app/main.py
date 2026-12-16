@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, pipeline
+from . import asr_models, config, dedupe, pipeline, vram
 from .consensus import apply_engine_to_conflicts, public_conflicts, resolve_unit, write_consensus_files
 from .subtitle_export import export_group_subtitles
 from .store import atomic_write_json, store
@@ -51,9 +51,21 @@ if STATIC_DIR.exists():
 # Settings
 # ---------------------------------------------------------------------------
 
+def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    s = settings or config.load_settings()
+    out = config.public_settings(s)
+    models = asr_models.discover_models(s)
+    for m in models:
+        m['vram_mb'] = vram.estimate_model_vram(m['id'], s)
+    out['asr_models'] = models
+    out['asr_models_dir'] = str(asr_models.models_dir(s))
+    out['asr_preflight'] = vram.preflight(s)
+    return out
+
+
 @app.get('/api/settings')
 def get_settings():
-    return config.public_settings()
+    return _settings_payload()
 
 
 @app.put('/api/settings')
@@ -75,20 +87,31 @@ def put_settings(payload: dict[str, Any] = Body(...)):
                 clean[k] = True
         elif k in allowed:
             clean[k] = v
-    if 'asr_engines' in clean:
-        clean['asr_engines'] = [e for e in clean['asr_engines'] if e in ('whisper', 'qwen3')]
-        if not clean['asr_engines']:
-            raise HTTPException(400, '至少启用一个 ASR 引擎')
-    if 'secondary_engine' in clean and clean['secondary_engine'] not in ('', 'whisper', 'qwen3'):
-        clean['secondary_engine'] = ''
     s = config.load_settings()
     s.update({k: v for k, v in clean.items() if k in allowed})
     if clean.get('clear_api_key'):
         s['deepseek_api_key'] = ''
     if clean.get('clear_local_api_key'):
         s['local_llm_api_key'] = ''
+    # Custom models discovered under models/ become valid engine ids too.
+    valid_ids = asr_models.engine_ids(s)
+    if 'asr_engines' in clean:
+        picked: list[str] = []
+        for e in clean.get('asr_engines') or []:
+            if e in valid_ids and e not in picked:
+                picked.append(e)
+        if not picked:
+            raise HTTPException(400, '至少启用一个 ASR 模型')
+        s['asr_engines'] = picked
+    else:
+        es = [e for e in (s.get('asr_engines') or []) if e in valid_ids]
+        if not es:
+            es = [e for e in ('qwen3', 'whisper') if e in valid_ids]
+        s['asr_engines'] = es
     if s.get('primary_engine') not in (s.get('asr_engines') or []):
         s['primary_engine'] = (s.get('asr_engines') or ['whisper'])[0]
+    if s.get('secondary_engine') not in ('', None) and s['secondary_engine'] not in valid_ids:
+        s['secondary_engine'] = ''
     if s.get('secondary_engine') and s['secondary_engine'] == s.get('primary_engine'):
         raise HTTPException(400, '主 ASR 和校验 ASR 不能选择同一个引擎；只跑一个请把 ASR 次数设为 1。')
     if s.get('secondary_engine') and s['secondary_engine'] not in (s.get('asr_engines') or []):
@@ -97,7 +120,7 @@ def put_settings(payload: dict[str, Any] = Body(...)):
     for k, v in norm.items():
         s[k] = v
     config.save_settings(s)
-    return config.public_settings()
+    return _settings_payload(s)
 
 
 @app.post('/api/pick-folder')
@@ -157,16 +180,82 @@ def _pick_folder_native() -> str | None:
 # Batches: scan / upload / list / detail
 # ---------------------------------------------------------------------------
 
+def _expanded_audio_paths(raw_paths: list[str]) -> list[str]:
+    """Expand dropped files and folders into an explicit audio file list."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(p: Path) -> None:
+        try:
+            key = str(p.resolve()).casefold()
+        except Exception:
+            key = str(p).casefold()
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(str(p.resolve()))
+
+    for raw in raw_paths:
+        try:
+            p = Path(str(raw).strip().strip('"')).expanduser()
+        except Exception:
+            continue
+        try:
+            if p.is_file():
+                if p.suffix.lower() in dedupe.AUDIO_EXT:
+                    add(p)
+            elif p.is_dir():
+                for f in dedupe.scan_audio_files(p):
+                    add(Path(f['path']))
+        except Exception:
+            continue
+    return out
+
+
+def _start_file_list_scan(raw_paths: list[str], name: str, auto: bool) -> dict[str, Any]:
+    files = _expanded_audio_paths(raw_paths)
+    if not files:
+        raise HTTPException(400, '拖入的文件里没有找到支持的音频文件')
+    try:
+        base = Path(os.path.commonpath([str(Path(p).parent) for p in files]))
+    except Exception:
+        base = Path(files[0]).parent
+    if not name:
+        if len(raw_paths) == 1:
+            rp = Path(str(raw_paths[0]))
+            name = (rp.name or rp.stem) if rp.is_dir() else (rp.stem or rp.name)
+        elif len(files) == 1:
+            name = Path(files[0]).stem
+        else:
+            name = f'拖入的 {len(files)} 个音频'
+    b = store.new_batch(name or '音频文件', str(base), kind='files')
+    b['file_paths'] = files
+    b['status'] = 'queued_scan'
+    store.save(b)
+    ok = pipeline.submit_scan(b['id'], auto_process=auto)
+    if not ok:
+        raise HTTPException(409, '这个批次已经在运行')
+    return {'id': b['id']}
+
+
 @app.post('/api/batches/scan')
 def scan_batch(payload: dict[str, Any] = Body(...)):
+    auto = bool(payload.get('auto_process', True))
+    name = str(payload.get('name') or '').strip()
+    raw_paths = payload.get('paths')
+    if raw_paths is not None:
+        if not isinstance(raw_paths, list) or not raw_paths:
+            raise HTTPException(400, '请拖入音频文件或文件夹')
+        return _start_file_list_scan([str(x) for x in raw_paths], name, auto)
     path = str(payload.get('path') or '').strip().strip('"')
     if not path:
         raise HTTPException(400, '请填写音频文件夹路径')
     p = Path(path).expanduser()
+    if p.is_file():
+        return _start_file_list_scan([str(p)], name, auto)
     if not p.exists() or not p.is_dir():
         raise HTTPException(400, f'文件夹不存在：{path}')
-    auto = bool(payload.get('auto_process', True))
-    name = str(payload.get('name') or '').strip() or p.name or '音频文件夹'
+    name = name or p.name or '音频文件夹'
     b = store.new_batch(name, str(p.resolve()), kind='path')
     b['status'] = 'queued_scan'
     store.save(b)
@@ -340,8 +429,8 @@ def group_file(bid: str, gid: str, name: str):
 
 @app.get('/api/batches/{bid}/groups/{gid}/word/{engine}')
 def group_asr_word(bid: str, gid: str, engine: str):
-    """Download a Word .docx transcript for a Qwen3-ASR or Whisper result."""
-    if engine not in ('qwen3', 'whisper'):
+    """Download a Word .docx transcript for an ASR engine/model result."""
+    if not engine or Path(engine).name != engine or '..' in engine or len(engine) > 200:
         raise HTTPException(404, '不支持的识别引擎')
     b = store.get(bid)
     if b is None:
@@ -377,9 +466,10 @@ def set_batch_options(bid: str, payload: dict[str, Any] = Body(...)):
         if k in payload:
             merged[k] = payload[k]
     new = config.normalize_batch_options(merged)
-    enabled = [e for e in (settings.get('asr_engines') or []) if e in ('whisper', 'qwen3')]
+    valid_ids = set(asr_models.engine_ids(settings))
+    enabled = [e for e in (settings.get('asr_engines') or []) if e in valid_ids]
     if new['asr_count'] == 2 and len(enabled) < 2:
-        raise HTTPException(400, '选择了 2 次 ASR，但设置里只启用了一个引擎。请先在设置里启用 Whisper 和 Qwen3-ASR 两个引擎。')
+        raise HTTPException(400, '选择了 2 次 ASR，但设置里只启用了 1 个 ASR 模型。请先在设置里选两个不同模型，或把 ASR 次数改为 1。')
     if old == new:
         b['options'] = new
         store.save(b)
@@ -580,8 +670,8 @@ def apply_asr_to_batch(bid: str, payload: dict[str, Any] = Body(...)):
     if pipeline.is_running(bid):
         raise HTTPException(409, '批次正在处理，等完成后才能一键应用 ASR 字幕')
     engine = str(payload.get('engine') or '')
-    if engine not in ('qwen3', 'whisper'):
-        raise HTTPException(400, 'engine 必须是 qwen3 或 whisper')
+    if not engine or Path(engine).name != engine or '..' in engine:
+        raise HTTPException(400, '请选择要应用的 ASR 模型')
     total = 0
     groups_touched: list[str] = []
     for g in b.get('groups', []):

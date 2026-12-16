@@ -78,6 +78,22 @@ class DesktopApi:
             print('pick_folder error:', repr(e), flush=True)
             return None
 
+    def pick_files(self) -> list[str]:
+        """Open native multi-select dialog for audio files (desktop only)."""
+        try:
+            import webview
+            res = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=True,
+                file_types=('音频文件 (*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.aiff;*.aif;*.ape;*.wv;*.mp4;*.mkv;*.m4v;*.webm)', '所有文件 (*.*)'))
+            if not res:
+                return []
+            if isinstance(res, str):
+                return [res]
+            return [str(x) for x in res]
+        except Exception as e:
+            print('pick_files error:', repr(e), flush=True)
+            return []
+
     def _choose_save_path(self, default_name: str):
         import webview
         res = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename=default_name)
@@ -105,7 +121,7 @@ class DesktopApi:
     def save_asr_docx(self, bid: str, gid: str, engine: str) -> dict[str, Any]:
         """Build a Word transcript for an ASR result and save it via the Save dialog."""
         try:
-            if engine not in ('qwen3', 'whisper'):
+            if not engine or Path(engine).name != engine or '..' in engine or len(engine) > 200:
                 return {'ok': False, 'error': '不支持的识别引擎'}
             from app.store import store
             from app.word_export import build_asr_docx
@@ -194,10 +210,86 @@ def build_desktop_html() -> str:
     return html
 
 
+_SINGLE_MUTEX = None
+
+
+def _try_single_instance() -> bool:
+    """Return False when another desktop window (source run or exe) already exists."""
+    global _SINGLE_MUTEX
+    if os.name != 'nt':
+        return True
+    try:
+        import ctypes
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        h = k32.CreateMutexW(None, False, 'Local\\AudioStoryStudioDesktop.single')
+        _SINGLE_MUTEX = h
+        if not h:
+            return True
+        return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
+def _warn_already_running() -> None:
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            None, '音频故事档案已经在运行中。请切换到已有的窗口。', 'Audio Story Studio', 0x40)
+    except Exception:
+        pass
+
+
+def _install_desktop_drop(window: Any) -> None:
+    """Use pywebview's WebView2 DOM drop event to get real dropped file paths.
+
+    Plain HTML5 drag-and-drop in WebView2 does not expose absolute paths; the
+    DOM bridge adds pywebviewFullPath for dropped files.  The dropzone element
+    then calls window.__desktopDropPaths(paths) in app.js to scan exactly those
+    files (or expand dropped folders).
+    """
+    state = {'installed': False}
+
+    def on_loaded() -> None:
+        if state['installed']:
+            return
+        try:
+            from webview.dom import DOMEventHandler
+            el = window.dom.get_element('#dropzone')
+            if el is None:
+                print('desktop drop: #dropzone not found', flush=True)
+                return
+
+            def on_drop(event: Any) -> None:
+                try:
+                    files = ((event or {}).get('dataTransfer') or {}).get('files') or []
+                    paths = [str(f.get('pywebviewFullPath')) for f in files if f.get('pywebviewFullPath')]
+                    print('desktop drop paths:', paths, flush=True)
+                    if paths:
+                        window.evaluate_js('window.__desktopDropPaths && window.__desktopDropPaths(' + json.dumps(paths, ensure_ascii=False) + ')')
+                    else:
+                        window.evaluate_js('window.__desktopDropUnavailable && window.__desktopDropUnavailable()')
+                except Exception as e:
+                    print('desktop drop handler error:', repr(e), flush=True)
+
+            el.events.drop += DOMEventHandler(on_drop, prevent_default=True)
+            state['installed'] = True
+            print('desktop drop listener installed', flush=True)
+        except Exception as e:
+            print('desktop drop install error:', repr(e), flush=True)
+
+    window.events.loaded += on_loaded
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description='Audio Story Studio desktop window (no browser, no localhost API)')
     ap.add_argument('--smoke-test', action='store_true', help='evaluate a JS probe and close automatically')
     args = ap.parse_args()
+
+    if not args.smoke_test and not _try_single_instance():
+        _warn_already_running()
+        return
 
     os.chdir(str(APP_DIR))
     import webview
@@ -214,6 +306,7 @@ def main() -> None:
         text_select=True,
     )
     api._window = window
+    _install_desktop_drop(window)
 
     if args.smoke_test:
         def probe():

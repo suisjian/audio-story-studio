@@ -45,6 +45,9 @@ def _audio_paths(batch: dict[str, Any], group: dict[str, Any]) -> list[Path]:
             rel = str(m.get('rel') or '')
             if rel:
                 add(base / rel)
+    for x in batch.get('file_paths') or []:
+        if x:
+            add(Path(str(x)))
     rep = group.get('representative') or {}
     if rep.get('path'):
         add(Path(str(rep['path'])))

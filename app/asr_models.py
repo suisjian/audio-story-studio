@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+"""Automatic discovery of ASR model options.
+
+The built-in ids remain qwen3 and whisper for compatibility with existing
+batches. Extra models placed in the app's models folder (or a directory
+set via custom_models_dir) become additional, stable engine ids:
+
+* a Qwen3-ASR model directory (config.json model_type qwen3_asr)
+* a Whisper .pt checkpoint
+
+The id is path-safe (usable in asr_<id>.json) and stable for a given path.
+"""
+
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from . import config
+
+
+def default_models_dir() -> Path:
+    """models folder beside the app (parent of data), not inside a PyInstaller temp dir."""
+    return Path(config.DATA_DIR).resolve().parent / 'models'
+
+
+def models_dir(settings: dict[str, Any] | None = None) -> Path:
+    s = settings if settings is not None else config.load_settings()
+    raw = str(s.get('custom_models_dir') or '').strip()
+    if raw:
+        return Path(raw).expanduser()
+    return default_models_dir()
+
+
+def _norm(p: str | Path) -> str:
+    try:
+        return str(Path(p).resolve()).casefold()
+    except Exception:
+        return str(p).casefold()
+
+
+def _slug(text: str) -> str:
+    s = re.sub(r'[^0-9A-Za-z._-]+', '-', text or '').strip('._-')
+    return s[:36] or 'model'
+
+
+def _engine_id(prefix: str, path: Path) -> str:
+    raw = str(path.resolve()).lower().encode('utf-8', 'ignore')
+    h = hashlib.sha1(raw).hexdigest()[:6]
+    # a file uses its filename stem, a model directory its directory name
+    stem = path.stem if path.is_file() else path.name
+    return f'{prefix}__{_slug(stem)}-{h}'
+
+
+def _is_qwen3_asr_dir(path: Path) -> bool:
+    try:
+        data = json.loads((path / 'config.json').read_text(encoding='utf-8'))
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    thinker = data.get('thinker_config') if isinstance(data.get('thinker_config'), dict) else {}
+    mt = str(thinker.get('model_type') or data.get('model_type') or '').lower()
+    return mt == 'qwen3_asr'
+
+
+def discover_models(settings: dict[str, Any] | None = None,
+                    models_dir_override: str | Path | None = None) -> list[dict[str, Any]]:
+    """Return built-in choices first, then models discovered in the models folder."""
+    s = settings if settings is not None else config.load_settings()
+    qwen_path = str(s.get('qwen_asr_dir') or '').strip()
+    whisper_path = str(s.get('whisper_model_path') or '').strip()
+    if not qwen_path:
+        qp = default_models_dir() / 'Qwen3-ASR-1.7B'
+        qwen_path = str(qp) if qp.exists() else ''
+    aligner = str(s.get('qwen_aligner_dir') or '').strip()
+
+    out: list[dict[str, Any]] = [
+        {
+            'id': 'qwen3', 'backend': 'qwen3', 'label': 'Qwen3-ASR 1.7B',
+            'path': qwen_path, 'custom': False, 'aligner': aligner,
+        },
+        {
+            'id': 'whisper', 'backend': 'whisper', 'label': 'Whisper large-v3',
+            'path': whisper_path, 'custom': False,
+        },
+    ]
+    seen: set[str] = set()
+    for v in (qwen_path, whisper_path):
+        if v:
+            seen.add(_norm(v))
+
+    md = Path(models_dir_override) if models_dir_override is not None else models_dir(s)
+    try:
+        exists = md.is_dir()
+    except OSError:
+        exists = False
+    if not exists:
+        return out
+
+    # Qwen3-ASR model directories. ForcedAligner has thinker_config.model_type
+    # qwen3_forced_aligner and is deliberately excluded.
+    try:
+        configs = sorted(md.rglob('config.json'))
+    except OSError:
+        configs = []
+    for cp in configs:
+        try:
+            if not cp.is_file():
+                continue
+            d = cp.parent
+            if not _is_qwen3_asr_dir(d):
+                continue
+            key = _norm(d)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                'id': _engine_id('qwen3', d), 'backend': 'qwen3',
+                'label': 'Qwen3-ASR · ' + d.name,
+                'path': str(d.resolve()), 'custom': True, 'aligner': aligner,
+            })
+        except Exception:
+            continue
+
+    # OpenAI Whisper checkpoints (.pt). Only top-level-ish .pt files; skip
+    # obvious helper/cache folders.
+    try:
+        pts = sorted(md.rglob('*.pt'))
+    except OSError:
+        pts = []
+    for p in pts:
+        try:
+            if not p.is_file():
+                continue
+            if any(part.startswith('.') or part == '__pycache__' for part in p.parts):
+                continue
+            key = _norm(p)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                'id': _engine_id('whisper', p), 'backend': 'whisper',
+                'label': 'Whisper · ' + p.stem,
+                'path': str(p.resolve()), 'custom': True,
+            })
+        except Exception:
+            continue
+    return out
+
+
+def engine_ids(settings: dict[str, Any] | None = None) -> list[str]:
+    return [m['id'] for m in discover_models(settings)]
+
+
+def get_model(engine: str, settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    for m in discover_models(settings):
+        if m.get('id') == engine:
+            return m
+    return None
+
+
+def backend_for(engine: str, settings: dict[str, Any] | None = None) -> str | None:
+    m = get_model(engine, settings)
+    if m:
+        return str(m.get('backend') or '')
+    if engine in ('qwen3', 'whisper'):
+        return engine
+    return None
+
+
+def label_for(engine: str, settings: dict[str, Any] | None = None) -> str:
+    m = get_model(engine, settings)
+    return str(m.get('label') or engine) if m else engine
+
+
+def public_models(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Model choices for the settings UI (paths are useful for the advanced hint)."""
+    return discover_models(settings)

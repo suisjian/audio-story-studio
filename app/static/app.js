@@ -113,6 +113,20 @@
   };
   var ENGINE_LABEL = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
   var STAGE_LABEL = {prep: '准备', consensus: '共识', translate: '翻译', summary: '总结'};
+
+  function engineLabel(id) { return id ? (ENGINE_LABEL[id] || id) : ''; }
+
+  function setEngineLabelMap(models) {
+    var m = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
+    (models || []).forEach(function (x) { if (x && x.id) m[x.id] = x.label || x.id; });
+    ENGINE_LABEL = m;
+  }
+
+  function phaseLabel(phase) {
+    if (!phase) return '';
+    if (phase.indexOf('asr:') === 0) return engineLabel(phase.slice(4)) + ' 识别';
+    return PHASE_LABEL[phase] || phase;
+  }
   var CHANNEL_LABEL = {
     mono: '单声道', same: '左右声道一致', only_left: '仅左声道有声', only_right: '仅右声道有声',
     different: '左右声道差异较大', partial: '左右声道部分相关', multichannel: '多声道', silent: '近乎无声', unknown: '无法判断'
@@ -127,6 +141,18 @@
     'translation_qa.json', 'consensus.json', 'conflicts.json', 'translation.json', 'prep.json',
     'asr_whisper.json', 'asr_qwen3.json'];
 
+  function asrEngineFromName(name) {
+    var m = /^asr_(.+)\.json$/.exec(name || '');
+    return m ? m[1] : '';
+  }
+
+  function outputNameLabel(name) {
+    if (OUTPUT_LABEL[name]) return OUTPUT_LABEL[name];
+    var eid = asrEngineFromName(name);
+    if (eid) return engineLabel(eid) + ' 原始结果';
+    return name;
+  }
+
   function statusBadge(status) {
     return '<span class="status-badge status-' + esc(status) + '">' + esc(STATUS_LABEL[status] || status || '未知') + '</span>';
   }
@@ -140,13 +166,13 @@
 
   function stageChips(g) {
     var st = g.stages || {};
-    var names = ['prep', 'asr:whisper', 'asr:qwen3', 'consensus', 'translate', 'summary'];
+    var names = ['prep'];
+    Object.keys(st).filter(function (k) { return k.indexOf('asr:') === 0; }).sort().forEach(function (k) { names.push(k); });
+    ['consensus', 'translate', 'summary'].forEach(function (k) { if (k in st) names.push(k); });
     var html = '<div class="stage">';
     for (var i = 0; i < names.length; i++) {
       var n = names[i];
-      if (n === 'asr:whisper' && !('asr:whisper' in st)) continue;
-      if (n === 'asr:qwen3' && !('asr:qwen3' in st)) continue;
-      var label = n.indexOf('asr:') === 0 ? (n === 'asr:whisper' ? 'Whisper' : 'Qwen3') : (STAGE_LABEL[n] || n);
+      var label = n.indexOf('asr:') === 0 ? engineLabel(n.slice(4)) : (STAGE_LABEL[n] || n);
       var cls = st[n] === 'done' ? 'ok' : (st[n] === 'skipped' ? 'skip' : ((g.status === 'failed') ? 'err' : ''));
       html += '<span class="' + cls + '">' + esc(label) + '</span>';
     }
@@ -188,7 +214,7 @@
         '<div class="bc-meta">' + esc(fmtDate(b.created_at)) + ' · ' +
         (st.files != null ? ('文件 ' + st.files + ' → 唯一 ' + (st.unique || 0)) : '等待扫描') + '</div></div>' +
         '<div class="bc-right">' + statusBadge(b.status) +
-        '<div class="bc-progress">' + esc(PHASE_LABEL[(b.progress || {}).phase] || (b.progress || {}).phase || '') +
+        '<div class="bc-progress">' + esc(phaseLabel((b.progress || {}).phase)) +
         '<div class="mini-bar"><i style="width:' + pct + '%"></i></div></div></div></div>';
     }
     el.innerHTML = html;
@@ -205,7 +231,7 @@
     if (!b) return;
     byId('batchTitle').textContent = b.name || '未命名批次';
     byId('batchMeta').textContent = (b.source || '') + ' · 创建于 ' + (b.created_at || '');
-    byId('phaseText').textContent = PHASE_LABEL[(b.progress || {}).phase] || (b.progress || {}).phase || '准备中';
+    byId('phaseText').textContent = phaseLabel((b.progress || {}).phase) || '准备中';
     var p = b.progress || {};
     byId('phaseCount').textContent = p.total ? (p.done + ' / ' + p.total) : '';
     byId('phaseMessage').textContent = p.message || '';
@@ -232,6 +258,24 @@
     else btn.textContent = '继续处理';
     byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
     fillBatchOptions(b, running);
+    renderBatchApplyButtons(b);
+  }
+
+  function renderBatchApplyButtons(b) {
+    var el = byId('batchApplyAsrButtons');
+    if (!el) return;
+    var ids = [];
+    (b.groups || []).forEach(function (g) {
+      Object.keys(g.stages || {}).forEach(function (k) {
+        if (k.indexOf('asr:') === 0) { var id = k.slice(4); if (ids.indexOf(id) < 0) ids.push(id); }
+      });
+    });
+    if (!ids.length) { el.innerHTML = '<span class="muted small">ASR 完成后可在这里一键应用某个 ASR 的整批字幕。</span>'; return; }
+    var html = '';
+    ids.forEach(function (id) {
+      html += '<button class="btn small" type="button" data-batch-apply-engine="' + esc(id) + '">整批应用 ' + esc(engineLabel(id)) + ' 字幕</button>';
+    });
+    el.innerHTML = html;
   }
 
   function fillBatchOptions(b, running) {
@@ -500,7 +544,7 @@
       var o = map[names[k]];
       var important = ['original.srt', 'translated.srt', 'story.md'].indexOf(o.name) >= 0;
       h += '<a class="out-link' + (important ? ' primary' : '') + '" href="' + esc(o.url) + '" data-output="' + esc(o.name) + '">' +
-        esc(OUTPUT_LABEL[o.name] || o.name) + ' <small>' + fmtSize(o.size) + '</small></a>';
+        esc(outputNameLabel(o.name)) + ' <small>' + fmtSize(o.size) + '</small></a>';
     }
     h += '</div>';
     return h;
@@ -533,7 +577,8 @@
   function renderAsrDocument(name, data) {
     var isQ = data && data.backend === 'qwen3';
     var items = (isQ ? data.items : data.segments) || [];
-    var title = isQ ? 'Qwen3-ASR 1.7B · 识别结果' : 'Whisper large-v3 · 识别结果';
+    var eid = asrEngineFromName(name) || (data && data.backend) || '';
+    var title = (engineLabel(eid) || (isQ ? 'Qwen3-ASR' : 'Whisper')) + ' · 识别结果';
     var h = '<div class="doc-stats">' +
       docStat('语种', data.language || '—') + docStat('文本段', items.length) +
       docStat('耗时', data.elapsed == null ? '—' : (data.elapsed + ' 秒')) +
@@ -550,11 +595,11 @@
       if (items.length > lim) h += '<div class="muted small">只显示前 ' + lim + ' 条；完整明细请导出 Word 查看。</div>';
       h += '</div></details>';
     }
-    return {title: title, body: h, engine: isQ ? 'qwen3' : 'whisper'};
+    return {title: title, body: h, engine: eid || (isQ ? 'qwen3' : 'whisper')};
   }
 
   function renderOtherDocument(name, data) {
-    var label = OUTPUT_LABEL[name] || name;
+    var label = outputNameLabel(name);
     var body = '';
     if (name.slice(-5) === '.json' && typeof data === 'object') {
       body = '<pre class="doc-pre">' + esc(JSON.stringify(data, null, 2)) + '</pre>';
@@ -572,14 +617,14 @@
     if (!o) { toast('没有这个输出文件'); return; }
     state.docOutput = o;
     state.docEngine = '';
-    byId('docTitle').textContent = OUTPUT_LABEL[name] || name;
+    byId('docTitle').textContent = outputNameLabel(name);
     byId('docMeta').textContent = name + ' · ' + fmtSize(o.size) + ' · 软件内文档预览（不会跳转到浏览器）';
     byId('docToolbar').innerHTML = '';
     byId('docBody').innerHTML = '<div class="doc-loading">正在软件内加载文档…</div>';
     byId('docModal').hidden = false;
     try {
       var data = await api(o.url);
-      var r = (name === 'asr_qwen3.json' || name === 'asr_whisper.json') ? renderAsrDocument(name, data) : renderOtherDocument(name, data);
+      var r = asrEngineFromName(name) ? renderAsrDocument(name, data) : renderOtherDocument(name, data);
       state.docEngine = r.engine || '';
       byId('docTitle').textContent = r.title;
       byId('docBody').innerHTML = r.body;
@@ -870,6 +915,21 @@
     }
   }
 
+  window.__desktopDropPaths = async function (paths) {
+    if (!paths || !paths.length) { toast('没有收到有效的音频文件路径。'); return; }
+    try {
+      toast('正在按拖入的音频创建批次…', true);
+      var r = await jsonPost('/api/batches/scan', {paths: paths, auto_process: true});
+      await loadBatches();
+      await selectBatch(r.id, true);
+      toast('已开始扫描并处理拖入的音频。', false);
+    } catch (e) { toast('拖入处理失败：' + e.message); }
+  };
+
+  window.__desktopDropUnavailable = function () {
+    toast('没有取到拖入文件的完整路径；请改用“选择音频文件”或“选择文件夹”按钮。');
+  };
+
   async function startScanByPath() {
     var path = byId('pathInput').value.trim();
     if (!path) { toast('先填写本机文件夹路径。'); return; }
@@ -889,20 +949,102 @@
     }
   }
 
+  function fillAsrSelects(s) {
+    var models = (s && s.asr_models) || [];
+    if (!models.length) models = [{id: 'qwen3', label: 'Qwen3-ASR 1.7B'}, {id: 'whisper', label: 'Whisper large-v3'}];
+    function opt(m) {
+      var extra = (m.vram_mb != null) ? (' · 约 ' + (Number(m.vram_mb) / 1024).toFixed(1) + ' GB 显存') : '';
+      return '<option value="' + esc(m.id) + '">' + esc((m.label || m.id) + extra + (m.custom ? '（自定义）' : '')) + '</option>';
+    }
+    var ph = byId('setPrimary'), sh = byId('setSecondary');
+    ph.innerHTML = models.map(opt).join('');
+    sh.innerHTML = '<option value="">自动（另一个模型）</option>' + models.map(opt).join('');
+    var prim = s.primary_engine || models[0].id;
+    if (!models.some(function (m) { return m.id === prim; })) ph.innerHTML += '<option value="' + esc(prim) + '">' + esc(prim) + '（模型未找到）</option>';
+    var secVal = s.secondary_engine || '';
+    if (secVal === prim) secVal = '';
+    if (secVal && !models.some(function (m) { return m.id === secVal; })) sh.innerHTML += '<option value="' + esc(secVal) + '">' + esc(secVal) + '（模型未找到）</option>';
+    ph.value = prim;
+    sh.value = secVal;
+  }
+
+  function updateAsrModelHint(s) {
+    var models = (s && s.asr_models) || [];
+    var custom = models.filter(function (m) { return m.custom; });
+    var hint = byId('asrModelHint');
+    if (!hint) return;
+    if (custom.length) hint.textContent = '已自动识别 ' + custom.length + ' 个自定义模型：' + custom.map(function (m) { return m.label; }).join('、');
+    else hint.textContent = '把 Whisper .pt 或 Qwen3-ASR 模型目录放进 models 文件夹后点“刷新自定义模型”。';
+  }
+
+  function updateVramHint() {
+    var box = byId('asrVramHint');
+    if (!box) return;
+    var s = state.settings || {};
+    var models = s.asr_models || [];
+    var map = {};
+    models.forEach(function (m) { map[m.id] = m; });
+    var ids = [byId('setPrimary').value, byId('setSecondary').value].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    var savedBs = Number(s.qwen_batch_size) || 4;
+    var bs = Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || savedBs));
+    var vals = ids.map(function (id) {
+      var mi = map[id];
+      if (!mi || mi.vram_mb == null) return null;
+      var v = Number(mi.vram_mb);
+      if (mi.backend === 'qwen3') v += (bs - savedBs) * 160;
+      return v;
+    }).filter(function (x) { return x != null; });
+    var peak = vals.length ? Math.max.apply(null, vals) : null;
+    var gpu = s.asr_preflight && s.asr_preflight.gpu;
+    var h = '';
+    if (gpu) {
+      h += '显存：<b>' + esc(gpu.name) + '</b> · 总 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB';
+      if (peak != null) h += '；当前所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（先后加载，不会同时占满）。';
+      h += ' ASR 只加载到显存；显存不足会直接报错，不再静默改跑系统内存/CPU。';
+      var warns = [];
+      if (peak != null && gpu.total_mb && peak > gpu.total_mb * 0.9) warns.push('所选模型估算已超过本机显存的 90%（超出档位），可能 OOM；请改用轻档模型。');
+      if (peak != null && peak > gpu.free_mb - 512) warns.push('当前空闲显存小于预估峰值，请先关闭占显存程序或降低 qwen_batch_size。');
+      if (warns.length) h += '<div class="vram-warn">⚠ ' + esc(warns.join(' ')) + '</div>';
+    } else {
+      h = '未检测到 NVIDIA 显卡 / nvidia-smi；ASR 不会静默跑内存，将直接报错。你可在高级设置里明确选 CPU（很慢）。';
+    }
+    if (byId('setQwenDevice').value === 'cpu' || byId('setWhisperDevice').value === 'cpu') {
+      h += '<div class="vram-warn">⚠ 你当前明确选择了 CPU：对应 ASR 会使用系统内存（很慢），这是显式选择，不是自动回退。</div>';
+    }
+    box.innerHTML = h;
+  }
+
+  async function refreshModelsOnly() {
+    try {
+      var s = await api('/api/settings');
+      state.settings = s;
+      setEngineLabelMap(s.asr_models || []);
+      var p = byId('setPrimary').value, q = byId('setSecondary').value;
+      fillAsrSelects(s);
+      var ids = (s.asr_models || []).map(function (m) { return m.id; });
+      byId('setPrimary').value = ids.indexOf(p) >= 0 ? p : (s.primary_engine || ids[0] || 'qwen3');
+      byId('setSecondary').value = (q === '' || ids.indexOf(q) >= 0) ? q : (s.secondary_engine || '');
+      updateAsrModelHint(s);
+      updateVramHint();
+      toast('已刷新模型列表');
+    } catch (e) { toast('刷新模型失败：' + e.message); }
+  }
+
   function fillSettingsForm(s) {
+    state.settings = s;
+    setEngineLabelMap(s.asr_models || []);
+    fillAsrSelects(s);
     byId('setModel').value = s.deepseek_model || '';
     byId('setBaseUrl').value = s.deepseek_base_url || '';
     byId('setLang').value = s.source_language || 'ja';
-    byId('setPrimary').value = s.primary_engine || 'qwen3';
-    var secVal = s.secondary_engine || '';
-    if (secVal === byId('setPrimary').value) secVal = '';
-    byId('setSecondary').value = secVal;
     byId('setAsrPython').value = s.asr_python || '';
     byId('setBootstrap').value = (s.asr_bootstrap_paths || []).join('\n');
     byId('setWhisperPath').value = s.whisper_model_path || '';
     byId('setQwenDir').value = s.qwen_asr_dir || '';
     byId('setAlignerDir').value = s.qwen_aligner_dir || '';
+    byId('setModelsDir').value = s.custom_models_dir || '';
     byId('setQwenDevice').value = s.qwen_device || 'cuda';
+    byId('setWhisperDevice').value = s.whisper_device || 'cuda';
     byId('setQwenBatch').value = String(s.qwen_batch_size || 4);
     byId('setFfmpeg').value = s.ffmpeg_path || '';
     byId('setFfprobe').value = s.ffprobe_path || '';
@@ -918,6 +1060,8 @@
     byId('setLocalKey').value = '';
     byId('localKeyHint').textContent = s.local_llm_api_key_set ? ('已设置 · ' + s.local_llm_api_key_hint) : '未设置';
     byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
+    updateAsrModelHint(s);
+    updateVramHint();
   }
 
   async function openSettings() {
@@ -950,7 +1094,9 @@
       whisper_model_path: byId('setWhisperPath').value.trim(),
       qwen_asr_dir: byId('setQwenDir').value.trim(),
       qwen_aligner_dir: byId('setAlignerDir').value.trim(),
+      custom_models_dir: byId('setModelsDir').value.trim(),
       qwen_device: byId('setQwenDevice').value,
+      whisper_device: byId('setWhisperDevice').value,
       qwen_batch_size: Math.max(1, Math.min(8, Number(byId('setQwenBatch').value) || 4)),
       ffmpeg_path: byId('setFfmpeg').value.trim(),
       ffprobe_path: byId('setFfprobe').value.trim(),
@@ -970,9 +1116,15 @@
       byId('settingsStatus').textContent = '正在保存…';
       var s = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
       state.settings = s;
+      setEngineLabelMap(s.asr_models || []);
       byId('settingsStatus').textContent = '已保存';
       toast('设置已保存');
       closeSettings();
+      try {
+        await loadBatches();
+        if (state.currentId) await refreshCurrent();
+        if (state.selectedGid) await fetchGroupDetail(state.selectedGid);
+      } catch (e2) {}
     } catch (e) { byId('settingsStatus').textContent = '保存失败：' + e.message; }
   }
 
@@ -1099,7 +1251,13 @@
     byId('btnSaveSettings').addEventListener('click', saveSettings);
     byId('setPrimary').addEventListener('change', function () {
       if (byId('setSecondary').value === byId('setPrimary').value) byId('setSecondary').value = '';
+      updateVramHint();
     });
+    byId('setSecondary').addEventListener('change', updateVramHint);
+    byId('setQwenBatch').addEventListener('input', updateVramHint);
+    byId('setQwenDevice').addEventListener('change', updateVramHint);
+    byId('setWhisperDevice').addEventListener('change', updateVramHint);
+    byId('btnRefreshModels').addEventListener('click', refreshModelsOnly);
     byId('btnClearKey').addEventListener('click', clearKey);
     byId('btnClearLocalKey').addEventListener('click', clearLocalKey);
     byId('setAsrCount').addEventListener('change', function () {
@@ -1119,8 +1277,10 @@
       });
     });
     byId('btnApplyOptions').addEventListener('click', applyBatchOptions);
-    byId('btnApplyQwenBatch').addEventListener('click', function () { applyBatchAsr('qwen3'); });
-    byId('btnApplyWhisperBatch').addEventListener('click', function () { applyBatchAsr('whisper'); });
+    byId('batchApplyAsrButtons').addEventListener('click', function (e) {
+      var ab = e.target.closest('[data-batch-apply-engine]');
+      if (ab) applyBatchAsr(ab.dataset.batchApplyEngine);
+    });
 
     byId('btnScanPath').addEventListener('click', startScanByPath);
     byId('pathInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startScanByPath(); });
@@ -1141,12 +1301,31 @@
       e.target.value = '';
     });
 
+    var fileInput = byId('fileInput');
+    byId('btnChooseFile').addEventListener('click', async function () {
+      if (window.__DESKTOP__) {
+        try {
+          var ps = await window.pywebview.api.pick_files();
+          if (ps && ps.length) await window.__desktopDropPaths(ps);
+        } catch (e) { toast('无法选择音频文件：' + e.message); }
+        return;
+      }
+      fileInput.click();
+    });
+    fileInput.addEventListener('change', async function (e) {
+      var files = Array.prototype.slice.call(e.target.files || []);
+      var list = files.filter(function (f) { return isAudioName(f.name); }).map(function (f) { return {file: f, path: f.name}; });
+      await uploadFileList(list);
+      e.target.value = '';
+    });
+
     var dz = byId('dropzone');
     dz.addEventListener('click', function (e) { if (e.target && e.target.tagName !== 'BUTTON') { if (window.__DESKTOP__) chooseDesktopFolder(); else dirInput.click(); } });
     dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('drag'); });
     dz.addEventListener('dragleave', function () { dz.classList.remove('drag'); });
     dz.addEventListener('drop', async function (e) {
       e.preventDefault(); dz.classList.remove('drag');
+      if (window.__DESKTOP__) return;  // pywebview DOM drop listener provides real paths -> window.__desktopDropPaths
       try {
         var items = Array.prototype.slice.call(e.dataTransfer.items || []);
         var roots = [];
@@ -1203,6 +1382,11 @@
   async function init() {
     bindEvents();
     setupDesktopUi();
+    try {
+      var ss = await api('/api/settings');
+      state.settings = ss;
+      setEngineLabelMap(ss.asr_models || []);
+    } catch (e) {}
     try {
       await loadBatches();
       if (state.batches.length) {
