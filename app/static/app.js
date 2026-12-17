@@ -1170,16 +1170,6 @@
     } catch (e) { toast('打开模型文件夹失败：' + e.message); }
   }
 
-  function updateWatchHint(w) {
-    var el = byId('watchStatusHint');
-    if (!el) return;
-    if (!w) { el.textContent = ''; return; }
-    var t = '监控状态：' + (w.running ? '运行中' : '未运行') + (w.dir ? (' · 目录 ' + w.dir) : '') +
-      ' · 已收 ' + (w.ingested || 0) + ' 个文件' + (w.pending ? (' · 等待稳定 ' + w.pending) : '') +
-      (w.error ? (' · 错误 ' + w.error) : '');
-    el.textContent = t;
-  }
-
   function fillSettingsForm(s) {
     state.settings = s;
     setEngineLabelMap(s.asr_models || []);
@@ -1222,13 +1212,6 @@
     byId('setCustomKey').value = '';
     byId('customKeyHint').textContent = s.custom_llm_api_key_set ? ('已设置 · ' + s.custom_llm_api_key_hint) : '未设置';
     fillChickenriceSelect(s);
-    byId('setWatchEnabled').checked = !!s.watch_enabled;
-    byId('setWatchDir').value = s.watch_dir || '';
-    byId('setWatchInterval').value = String(s.watch_interval_seconds || 10);
-    byId('setWatchStable').value = String(s.watch_stable_seconds || 5);
-    byId('setWatchAutoProcess').checked = s.watch_auto_process !== false;
-    byId('setWatchRecursive').checked = s.watch_recursive !== false;
-    updateWatchHint(s.watch);
     byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
     updateAsrModelHint(s);
     updateVramHint();
@@ -1283,13 +1266,7 @@
       summary_custom_llm_base_url: byId('setSummaryCustomBase').value.trim(),
       summary_custom_llm_model: byId('setSummaryCustomModel').value.trim(),
       summary_local_llm_base_url: byId('setSummaryLocalBase').value.trim(),
-      summary_local_llm_model: byId('setSummaryLocalModel').value.trim(),
-      watch_enabled: !!byId('setWatchEnabled').checked,
-      watch_dir: byId('setWatchDir').value.trim(),
-      watch_interval_seconds: Math.max(2, Number(byId('setWatchInterval').value) || 10),
-      watch_stable_seconds: Math.max(0, Number(byId('setWatchStable').value) || 5),
-      watch_auto_process: !!byId('setWatchAutoProcess').checked,
-      watch_recursive: !!byId('setWatchRecursive').checked
+      summary_local_llm_model: byId('setSummaryLocalModel').value.trim()
     };
     var k = byId('setApiKey').value.trim();
     if (k) payload.deepseek_api_key = k;
@@ -1636,15 +1613,6 @@
         await loadBatches(); await refreshCurrent();
         toast(repair ? '正在重新生成校对结果（不再误报冲突）…' : '继续处理已开始');
       } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
-    });
-    byId('btnPickWatchDir').addEventListener('click', async function () {
-      try {
-        var p = await window.pywebview.api.pick_folder();
-        if (p) byId('setWatchDir').value = p;
-      } catch (e) {
-        var v = prompt('输入监控文件夹路径：', byId('setWatchDir').value || '');
-        if (v) byId('setWatchDir').value = v;
-      }
     });
     byId('btnStop').addEventListener('click', async function () {
       if (!state.currentId) return;
