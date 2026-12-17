@@ -51,6 +51,33 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
             self.assertEqual(pipeline.recover_interrupted(), [])
         self.assertEqual(fake.saved, [])
 
+    def test_recovers_interrupted_scan_and_upload_states(self):
+        batches = {
+            's': {'id': 's', 'status': 'scanning', 'progress': {'phase': 'dedupe', 'done': 1, 'total': 3}},
+            'qs': {'id': 'qs', 'status': 'queued_scan'},
+            'u': {'id': 'u', 'status': 'uploading'},
+            'ready': {'id': 'ready', 'status': 'ready'},
+        }
+        fake = _FakeStore(batches)
+        with patch.object(pipeline, 'store', fake), patch.object(pipeline, '_running', set()):
+            changed = pipeline.recover_interrupted()
+        self.assertEqual(set(changed), {'s', 'qs', 'u'})
+        for k in ('s', 'qs', 'u'):
+            self.assertEqual(batches[k]['status'], 'partial')
+            self.assertIn('上次处理被中断', batches[k]['notice'])
+            self.assertEqual(batches[k]['progress']['phase'], 'interrupted')
+        self.assertEqual(batches['ready']['status'], 'ready')
+
+    def test_request_cancel_only_when_running(self):
+        with patch.object(pipeline, '_running', set()), patch.object(pipeline, '_cancel_events', {}):
+            self.assertFalse(pipeline.request_cancel('x'))
+            self.assertTrue(pipeline._claim('x'))
+            self.assertFalse(pipeline._cancel_events['x'].is_set())
+            self.assertTrue(pipeline.request_cancel('x'))
+            self.assertTrue(pipeline._cancel_events['x'].is_set())
+            pipeline._release('x')
+            self.assertFalse(pipeline.request_cancel('x'))
+
 
 if __name__ == '__main__':
     unittest.main()

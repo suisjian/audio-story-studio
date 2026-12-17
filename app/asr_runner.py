@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -58,7 +59,8 @@ def worker_config(engine: str, settings: dict[str, Any]) -> dict[str, Any]:
 
 def run_engine(batch_id: str, engine: str, jobs: list[dict[str, Any]], settings: dict[str, Any],
                manifest_dir: str | Path, on_event: Callable[[dict[str, Any]], None] | None = None,
-               log: Callable[[str], None] | None = None) -> int:
+               log: Callable[[str], None] | None = None,
+               cancel_event: threading.Event | None = None, stall_timeout: int = 1800) -> int:
     """Spawn one ASR worker for the given engine and feed it a manifest of jobs.
 
     jobs: [{'id': group_id, 'audio': prepared_wav_path, 'out': result_json_path}]
@@ -98,6 +100,12 @@ def run_engine(batch_id: str, engine: str, jobs: list[dict[str, Any]], settings:
             log(f'{engine}: 无法启动 ASR worker: {e}')
         return -1
 
+    # The reader thread ONLY parses stdout and pushes items onto a queue; every
+    # log/on_event callback runs on the CALLING (pipeline) thread below.  This
+    # removes cross-thread mutation of the shared batch dict and prevents a
+    # lingering reader from one engine writing into the next engine's progress.
+    q: queue.Queue = queue.Queue()
+
     def reader():
         try:
             for line in proc.stdout:  # type: ignore[union-attr]
@@ -110,24 +118,73 @@ def run_engine(batch_id: str, engine: str, jobs: list[dict[str, Any]], settings:
                         ev = json.loads(line)
                     except Exception:
                         ev = None
-                if ev is None:
-                    if log:
-                        log(f'[{engine}] {line[:2000]}')
-                    continue
-                if on_event:
-                    try:
-                        on_event(ev)
-                    except Exception as e:
-                        if log:
-                            log(f'{engine}: on_event error: {e}')
+                q.put(('event', ev) if ev is not None else ('log', line))
         finally:
             try:
                 proc.stdout.close()  # type: ignore[union-attr]
             except Exception:
                 pass
+            q.put(('eof', None))
 
     t = threading.Thread(target=reader, name=f'asr-{engine}-reader', daemon=True)
     t.start()
-    rc = proc.wait()
-    t.join(timeout=30)
-    return rc
+
+    activity = {'last': time.time()}
+
+    def drain():
+        while True:
+            try:
+                kind, payload = q.get_nowait()
+            except queue.Empty:
+                return
+            if kind == 'eof':
+                continue
+            activity['last'] = time.time()
+            if kind == 'log':
+                if log:
+                    log(f'[{engine}] {payload[:2000]}')
+            elif kind == 'event' and on_event:
+                try:
+                    on_event(payload)
+                except Exception as e:
+                    if log:
+                        log(f'{engine}: on_event error: {e}')
+
+    def _kill():
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    cancelled = False
+    stalled = False
+    while True:
+        drain()
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            _kill()
+            break
+        if proc.poll() is not None:
+            drain()
+            break
+        if stall_timeout and (time.time() - activity['last']) > stall_timeout:
+            stalled = True
+            _kill()
+            break
+        time.sleep(0.2)
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        _kill()
+    t.join(timeout=5)
+    drain()
+    if cancelled:
+        if log:
+            log(f'{engine}: 已按用户请求停止 worker')
+        return -9
+    if stalled:
+        if log:
+            log(f'{engine}: 超过 {stall_timeout}s 没有任何输出，判定为卡死，已终止 worker')
+        return -8
+    rc = proc.returncode
+    return rc if rc is not None else -1

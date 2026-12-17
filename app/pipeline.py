@@ -25,6 +25,7 @@ from .translate import save_translation_outputs, translate_conflict_choices, tra
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix='pipeline')
 _guard = threading.Lock()
 _running: set[str] = set()
+_cancel_events: dict[str, threading.Event] = {}
 
 
 def _claim(bid: str) -> bool:
@@ -32,17 +33,29 @@ def _claim(bid: str) -> bool:
         if bid in _running:
             return False
         _running.add(bid)
+        _cancel_events[bid] = threading.Event()
         return True
 
 
 def _release(bid: str) -> None:
     with _guard:
         _running.discard(bid)
+        _cancel_events.pop(bid, None)
 
 
 def is_running(bid: str) -> bool:
     with _guard:
         return bid in _running
+
+
+def request_cancel(bid: str) -> bool:
+    """Ask a running batch to stop; the ASR worker is killed at its next poll."""
+    with _guard:
+        ev = _cancel_events.get(bid)
+        if ev is None:
+            return False
+        ev.set()
+        return True
 
 
 def recover_interrupted() -> list[str]:
@@ -65,7 +78,7 @@ def recover_interrupted() -> list[str]:
             bid = str(b.get('id') or '')
             if not bid or is_running(bid):
                 continue
-            if b.get('status') not in ('processing', 'queued'):
+            if b.get('status') not in ('processing', 'queued', 'scanning', 'queued_scan', 'uploading'):
                 continue
             old_phase = str((b.get('progress') or {}).get('phase') or '')
             msg = '上次处理被中断（软件在运行中被关闭/重启）。已完成的阶段会保留，点击“继续处理”从未完成的阶段继续。'
@@ -83,13 +96,6 @@ def recover_interrupted() -> list[str]:
         except Exception:
             continue
     return changed
-
-
-def _exec(task, *args) -> None:
-    try:
-        task(*args)
-    except Exception:
-        traceback.print_exc()
 
 
 def submit_scan(bid: str, auto_process: bool = False) -> bool:
@@ -284,11 +290,6 @@ def _mark_group_failed(g: dict[str, Any], message: str) -> None:
     g.setdefault('errors', []).append(message[:2000])
 
 
-def _check_pair_ready(g: dict[str, Any]) -> bool:
-    st = g.get('stages', {})
-    return any(k.startswith('asr:') and v == 'done' for k, v in st.items())
-
-
 def _process_batch(bid: str) -> None:
     batch = store.get(bid)
     if batch is None:
@@ -297,6 +298,10 @@ def _process_batch(bid: str) -> None:
     options = config.get_batch_options(batch, settings)
     batch['options'] = options
     ffmpeg = settings.get('ffmpeg_path') or ''
+    with _guard:
+        _ev = _cancel_events.get(bid)
+        if _ev is not None:
+            _ev.clear()
     batch['status'] = 'processing'
     batch['error'] = None
     batch['notice'] = None
@@ -480,7 +485,7 @@ def _process_batch(bid: str) -> None:
         progress_holder = {'done': 0, 'total': len(jobs)}
         fatal_message: dict[str, Any] = {}
 
-        def on_event(ev: dict[str, Any], engine=engine, jobs=jobs) -> None:
+        def on_event(ev: dict[str, Any], engine=engine, jobs=jobs, progress_holder=progress_holder) -> None:
             typ = ev.get('event')
             if typ == 'loaded':
                 _dev = (' [' + str(ev.get('device')) + ']') if ev.get('device') else ''
@@ -488,8 +493,7 @@ def _process_batch(bid: str) -> None:
                 if ev.get('vram_allocated_mb') is not None:
                     _mem = f' · 显存 {ev.get("vram_allocated_mb")} MiB'
                 store.log(bid, f'{engine} 模型已载入: {ev.get("model")}{_dev}{_mem}')
-                _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'],
-                              f'{engine} 模型已载入，开始识别…')
+                _set_progress(batch, f'asr:{engine}', 0, 100, f'{engine} 模型已载入，开始识别…')
             elif typ == 'job_done':
                 g = by_id.get(str(ev.get('id')))
                 if g is not None:
@@ -504,7 +508,8 @@ def _process_batch(bid: str) -> None:
                     except Exception:
                         pass
                     progress_holder['done'] += 1
-                    _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'],
+                    _pct = int(round(progress_holder['done'] / max(1, progress_holder['total']) * 100))
+                    _set_progress(batch, f'asr:{engine}', _pct, 100,
                                   f'{engine} 已完成 {progress_holder["done"]}/{progress_holder["total"]}')
                     store.log(bid, f'{g["id"]} ASR {engine} 完成')
                     store.save(batch)
@@ -527,7 +532,7 @@ def _process_batch(bid: str) -> None:
         # at 0/1 for many minutes.  Writes are throttled (~1s) to keep disk I/O low.
         _prog_state = {'pct': -1, 'at': 0.0}
 
-        def _worker_log(m: str, engine: str = engine) -> None:
+        def _worker_log(m: str, engine: str = engine, progress_holder=progress_holder, _prog_state=_prog_state) -> None:
             store.log(bid, m)
             try:
                 mm = re.search(r'(\d{1,3})%\|', m or '')
@@ -551,7 +556,24 @@ def _process_batch(bid: str) -> None:
                 pass
 
         rc = run_engine(bid, engine, jobs, settings, store.batch_dir(bid) / 'manifests',
-                        on_event=on_event, log=_worker_log)
+                        on_event=on_event, log=_worker_log,
+                        cancel_event=_cancel_events.get(bid))
+        if rc in (-8, -9):
+            # Worker was killed (user stop / stall watchdog).  Mark unfinished
+            # groups failed-free but stop the whole batch so nothing runs on.
+            for j in jobs:
+                g = by_id.get(j['id'])
+                if g is not None and g.get('stages', {}).get(f'asr:{engine}') != 'done':
+                    g['status'] = 'pending'
+            batch['status'] = 'partial'
+            batch['notice'] = ('已手动停止处理。已完成的阶段保留，点击“继续处理”可从中断处继续。' if rc == -9
+                               else f'{engine} 识别长时间无响应，已自动终止。点击“继续处理”可重试。')
+            batch['error'] = None
+            _set_progress(batch, 'interrupted', 0, 0, batch['notice'])
+            store.log(bid, batch['notice'])
+            _finalize_batch_counts(batch)
+            store.save(batch)
+            return
         for j in jobs:
             g = by_id.get(j['id'])
             if g is None:
@@ -569,7 +591,7 @@ def _process_batch(bid: str) -> None:
             batch['error'] = msg
             store.log(bid, msg)
         store.save(batch)
-        _set_progress(batch, f'asr:{engine}', progress_holder['done'], progress_holder['total'], f'{engine} 识别完成')
+        _set_progress(batch, f'asr:{engine}', 100, 100, f'{engine} 识别完成')
 
     # -------- Stage 3: consensus --------
     for g in groups:

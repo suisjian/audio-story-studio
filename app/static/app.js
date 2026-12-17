@@ -265,6 +265,8 @@
     else if (b.status === 'done') btn.textContent = '已完成';
     else if (b.status === 'ready') btn.textContent = '开始处理';
     else btn.textContent = '继续处理';
+    var stopBtn = byId('btnStop');
+    if (stopBtn) { stopBtn.hidden = !running; stopBtn.disabled = !running; }
     byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
     fillBatchOptions(b, running);
     renderBatchApplyButtons(b);
@@ -737,6 +739,20 @@
 
   function renderGroupDetail() {
     var el = byId('groupDetail');
+    // Capture in-progress edits + scroll before rebuilding, so periodic polling
+    // re-renders do not wipe what the user is typing in conflict custom inputs.
+    var prevCustom = {};
+    var prevScroll = el.scrollTop;
+    var focusUnit = null, selA = null, selB = null;
+    var ae = document.activeElement;
+    if (ae && el.contains(ae) && ae.classList && ae.classList.contains('custom-input')) {
+      var pci = ae.closest('.conflict-item');
+      if (pci) { focusUnit = pci.dataset.unit; selA = ae.selectionStart; selB = ae.selectionEnd; }
+    }
+    Array.prototype.forEach.call(el.querySelectorAll('.conflict-item'), function (ci) {
+      var inp = ci.querySelector('.custom-input');
+      if (inp) prevCustom[ci.dataset.unit] = inp.value;
+    });
     if (!state.detail) {
       el.innerHTML = '<div class="empty">选择左侧的音频查看字幕、冲突与故事总结。</div>';
       return;
@@ -799,6 +815,20 @@
       h += '</div>';
     }
     el.innerHTML = h;
+    el.scrollTop = prevScroll;
+    Object.keys(prevCustom).forEach(function (u) {
+      var ci = el.querySelector('.conflict-item[data-unit="' + u + '"]');
+      if (!ci) return;
+      var inp = ci.querySelector('.custom-input');
+      if (inp && !inp.value) inp.value = prevCustom[u];
+    });
+    if (focusUnit) {
+      var fci = el.querySelector('.conflict-item[data-unit="' + focusUnit + '"]');
+      if (fci) {
+        var finp = fci.querySelector('.custom-input');
+        if (finp) { finp.focus(); try { finp.setSelectionRange(selA, selB); } catch (e) {} }
+      }
+    }
     var ca = byId('conflictAudio');
     if (ca) {
       ca.addEventListener('timeupdate', function () {
@@ -1583,6 +1613,14 @@
         await loadBatches(); await refreshCurrent();
         toast(repair ? '正在重新生成校对结果（不再误报冲突）…' : '继续处理已开始');
       } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
+    });
+    byId('btnStop').addEventListener('click', async function () {
+      if (!state.currentId) return;
+      try {
+        await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/cancel', {});
+        toast('已请求停止，正在终止当前识别…');
+        await loadBatches(); await refreshCurrent();
+      } catch (e) { toast('停止失败：' + e.message); }
     });
     byId('btnDeleteBatch').addEventListener('click', deleteBatch);
     var logBox = document.querySelector('.logbox');

@@ -624,6 +624,18 @@ def process_batch(bid: str):
     return {'ok': True}
 
 
+@app.post('/api/batches/{bid}/cancel')
+def cancel_batch(bid: str):
+    """Stop a running batch: kills the current ASR worker at its next poll."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if not pipeline.request_cancel(bid):
+        raise HTTPException(409, '该批次当前没有在运行，无法停止')
+    store.log(bid, '用户请求停止本批次处理…')
+    return {'ok': True}
+
+
 @app.get('/api/batches/{bid}/log')
 def get_log(bid: str):
     b = store.get(bid)
