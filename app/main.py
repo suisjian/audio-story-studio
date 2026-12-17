@@ -62,8 +62,9 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     out = config.public_settings(s)
     models = asr_models.discover_models(s)
     for m in models:
-        # 只显示按模型大小估算的显存需求（没有档位选择/自定义档位）
+        # 显存需求：优先本机实测校准，否则按模型大小/精度估算
         m['vram_mb'] = vram.estimate_model_vram(m['id'], s)
+        m['vram_calibrated'] = vram.has_calibration(m['id'], str(m.get('backend') or ''), s)
     out['asr_models'] = models
     out['asr_models_dir'] = str(asr_models.models_dir(s))
     out['asr_preflight'] = vram.preflight(s)

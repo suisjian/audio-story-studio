@@ -11,7 +11,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -430,6 +432,48 @@ def _run_qwen(job, cfg, ctx):
     }
 
 
+def _gpu_used_mb():
+    try:
+        cp = subprocess.run(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits'],
+                            capture_output=True, text=True, timeout=5)
+        return int(cp.stdout.strip().splitlines()[0])
+    except Exception:
+        return None
+
+
+class _VramMonitor:
+    """Sample whole-GPU used memory; peak-minus-baseline approximates this worker's
+    model+activation footprint (same method used for the manual calibration)."""
+
+    def __init__(self):
+        self.baseline = _gpu_used_mb()
+        self.peak = self.baseline or 0
+        self._stop = threading.Event()
+        self._t = None
+
+    def start(self):
+        if self.baseline is None:
+            return
+        def loop():
+            while not self._stop.is_set():
+                v = _gpu_used_mb()
+                if v is not None and v > self.peak:
+                    self.peak = v
+                self._stop.wait(0.3)
+        self._t = threading.Thread(target=loop, daemon=True)
+        self._t.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._t is not None:
+            self._t.join(timeout=2)
+
+    def delta(self):
+        if self.baseline is None:
+            return None
+        return max(0, self.peak - self.baseline)
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -465,6 +509,8 @@ def main():
     backend = m.get('backend')
     cfg = m.get('config') or {}
     jobs = m.get('jobs') or []
+    mon = _VramMonitor()
+    mon.start()
     try:
         if backend == 'whisper':
             ctx = _load_whisper(cfg)
@@ -502,6 +548,11 @@ def main():
             emit(event='job_done', id=jid, out=out, segments=len(result.get('segments', []) or result.get('items', []) or []))
         except Exception as e:
             emit(event='job_error', id=jid, error=str(e), traceback=traceback.format_exc()[-2000:])
+    mon.stop()
+    delta = mon.delta()
+    if delta:
+        emit(event='vram_peak', engine=m.get('engine'), backend=backend,
+             compute_type=str(ctx.get('compute_type') or ''), peak_delta_mb=int(delta))
     emit(event='complete', backend=backend)
     return 0
 

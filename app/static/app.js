@@ -1085,7 +1085,7 @@
     var vals = ids.map(function (id) {
       var mi = map[id];
       if (!mi || mi.vram_mb == null) return null;
-      return { label: mi.label || id, mb: Number(mi.vram_mb) };
+      return { label: mi.label || id, mb: Number(mi.vram_mb), cal: !!mi.vram_calibrated };
     }).filter(function (x) { return x != null; });
     var peakItem = vals.length ? vals.reduce(function (a, b) { return a.mb >= b.mb ? a : b; }) : null;
     var peak = peakItem ? peakItem.mb : null;
@@ -1095,7 +1095,7 @@
     if (gpu) {
       h += '检测到显卡：<b>' + esc(gpu.name) + '</b> · 总显存 ' + (gpu.total_mb / 1024).toFixed(1) + ' GB / 当前空闲 ' + (gpu.free_mb / 1024).toFixed(1) + ' GB。';
       if (peakItem) {
-        h += ' 所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（' + esc(peakItem.label) + '；主/校验 ASR 先后加载，不会同时占满）。';
+        h += ' 所选模型单次预估约 <b>' + (peak / 1024).toFixed(1) + ' GB</b>（' + esc(peakItem.label) + (peakItem.cal ? '，本机实测校准' : '，按模型大小估算') + '；主/校验 ASR 先后加载，不会同时占满）。';
       } else if (ids.length) {
         h += ' 所选模型暂无显存估算，无法自动判断是否合适。';
       }

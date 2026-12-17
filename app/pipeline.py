@@ -496,7 +496,11 @@ def _process_batch(bid: str) -> None:
 
         def on_event(ev: dict[str, Any], engine=engine, jobs=jobs, progress_holder=progress_holder) -> None:
             typ = ev.get('event')
-            if typ == 'loaded':
+            if typ == 'vram_peak':
+                vram.record_calibration(engine, str(ev.get('backend') or ''),
+                                        str(ev.get('compute_type') or ''), int(ev.get('peak_delta_mb') or 0))
+                store.log(bid, f'{engine} 实测显存峰值 {ev.get("peak_delta_mb")} MiB，已用于后续显存预估校准')
+            elif typ == 'loaded':
                 _dev = (' [' + str(ev.get('device')) + ']') if ev.get('device') else ''
                 _mem = ''
                 if ev.get('vram_allocated_mb') is not None:

@@ -7,11 +7,71 @@ chosen.  Physical VRAM cannot be enlarged, so this module estimates whether the
 current model choice can fit and warns before a run.
 """
 
+import json
+import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
-from . import asr_models
+from . import asr_models, config
+
+_cal_lock = threading.Lock()
+
+
+def _cal_file() -> Path:
+    return config.DATA_DIR / 'vram_calibration.json'
+
+
+def _load_cal() -> dict:
+    try:
+        p = _cal_file()
+        d = json.loads(p.read_text(encoding='utf-8')) if p.is_file() else {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def record_calibration(engine: str, backend: str, compute_type: str, peak_mb: int) -> None:
+    """Store an observed peak (MiB) so future estimates self-calibrate per machine."""
+    if not peak_mb or peak_mb <= 0:
+        return
+    key = f'{engine}|{backend}|{compute_type or ""}'
+    with _cal_lock:
+        d = _load_cal()
+        prev = d.get(key) or {}
+        d[key] = {'peak_mb': max(int(peak_mb), int(prev.get('peak_mb') or 0)),
+                  'samples': int(prev.get('samples') or 0) + 1,
+                  'engine': engine, 'backend': backend, 'compute_type': compute_type or ''}
+        try:
+            config.ensure_dirs()
+            tmp = _cal_file().with_suffix('.json.tmp')
+            tmp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, _cal_file())
+        except Exception:
+            pass
+
+
+def get_calibration(engine: str, backend: str, compute_type: str = '', any_fallback: bool = True):
+    with _cal_lock:
+        d = _load_cal()
+    e = d.get(f'{engine}|{backend}|{compute_type}')
+    if e:
+        return int(e['peak_mb'])
+    if not any_fallback:
+        return None
+    best = None
+    for v in d.values():
+        if v.get('engine') == engine and v.get('backend') == backend:
+            best = max(best or 0, int(v['peak_mb']))
+    return best
+
+
+def has_calibration(engine: str, backend: str, settings: dict[str, Any]) -> bool:
+    if backend == 'faster_whisper':
+        ck = str(settings.get('faster_whisper_compute_type') or 'auto')
+        return get_calibration(engine, backend, '' if ck == 'auto' else ck, ck == 'auto') is not None
+    return get_calibration(engine, backend, '', True) is not None
 
 
 def _num(x: str) -> int:
@@ -69,6 +129,14 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
     if not m:
         return None
     backend = str(m.get('backend') or '')
+    # Prefer a measured peak from a previous run on THIS machine (self-calibrating).
+    if backend == 'faster_whisper':
+        ck = str(settings.get('faster_whisper_compute_type') or 'auto')
+        cal = get_calibration(engine, backend, '' if ck == 'auto' else ck, ck == 'auto')
+    else:
+        cal = get_calibration(engine, backend, '', True)
+    if cal:
+        return int(round(cal * 1.05))
     if backend == 'whisper':
         path = str(m.get('path') or '')
         w = _file_mb(path)
@@ -98,9 +166,11 @@ def estimate_model_vram(engine: str, settings: dict[str, Any]) -> int | None:
             w = _qwen_weights_mb(p)
         if w <= 0:
             return None
-        # CTranslate2 weights are usually fp16/bf16 already; measured peak delta for
-        # CT2 ChickenRice (2.94 GB model.bin, bfloat16): ~4.2 GB -> weights + ~1.25 GB.
-        return int(round(w * 1.05 + 1250))
+        # CTranslate2 weights on disk are fp16; scale by the chosen compute type.
+        # Measured peak delta for CT2 ChickenRice (2.94 GB, bfloat16): ~4.2 GB.
+        ct = str(settings.get('faster_whisper_compute_type') or 'auto').lower()
+        factor = {'int8': 0.55, 'int8_float16': 0.6, 'int8_bfloat16': 0.6, 'float32': 2.0}.get(ct, 1.0)
+        return int(round(w * factor * 1.05 + 1250))
     if backend == 'qwen3':
         w = _qwen_weights_mb(m.get('path') or '')
         a = _qwen_weights_mb(settings.get('qwen_aligner_dir') or '') if settings.get('qwen_aligner_dir') else 0.0
