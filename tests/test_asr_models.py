@@ -53,7 +53,7 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             cr = next(m for m in fw if 'translate' in m['label'] or m.get('translate_capable'))
             self.assertEqual(cr['task'], 'translate')
             self.assertTrue(cr['translate_capable'])
-            self.assertIn('海南鸡', cr['label'])
+            self.assertIn('海南鸡饭', cr['label'])
             self.assertEqual(len(asr_models.chickenrice_models(settings)), 1)
             self.assertEqual(asr_models.engine_ids(settings), [m['id'] for m in asr_models.discover_models(settings, models_dir_override=root)])
             self.assertEqual(asr_models.backend_for(custom[0]['id'], settings), custom[0]['backend'])

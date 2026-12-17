@@ -48,7 +48,7 @@ def _asr_title(payload: dict[str, Any], backend: str) -> str:
         if name:
             low = name.lower()
             if 'translate' in low and 'zh' in low:
-                return '海南鸡 v2 · 日→中直译 识别结果'
+                return '海南鸡饭 v2 · 日→中直译 识别结果'
             return 'Faster-Whisper · ' + name + ' 识别结果'
         return 'Faster-Whisper 识别结果'
     return 'ASR 识别结果'

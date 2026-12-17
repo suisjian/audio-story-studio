@@ -32,6 +32,7 @@ exe = EXE(
     a.datas,
     [],
     name='AudioStoryStudioDesktop',
+    icon='icon.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

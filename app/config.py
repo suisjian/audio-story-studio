@@ -49,7 +49,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'custom_llm_api_key': '',
     'custom_llm_temperature': 0.2,
     'chickenrice_model_id': '',     # '' = first discovered CT2 translate-zh model
-    'chickenrice_compare': True,     # 翻译层对比：翻译后再跑海南鸡 v2 直译，逐句对照
+    'chickenrice_compare': True,     # 翻译层对比：翻译后再跑海南鸡饭 v2 直译，逐句对照
     'translation_compare_threshold': 0.5,
     'translate_batch_chars': 5000,
     'translate_batch_cues': 40,

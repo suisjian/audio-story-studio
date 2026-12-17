@@ -1,4 +1,4 @@
-"""海南鸡 v2 (ChickenRice) local ja->zh direct translation model.
+"""海南鸡饭 v2 (ChickenRice) local ja->zh direct translation model.
 
 Used as the independent comparison candidate for the "字幕校对" cards (and by
 ASR verification when selected as a secondary ASR engine).  It is no longer a
@@ -155,7 +155,7 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any], audio_p
         return []
     model = find_model(settings)
     if not model:
-        raise RuntimeError('未找到海南鸡 v2 本地直译模型（models\\whisper-large-v2-translate-zh-v0.2-st-ct2）')
+        raise RuntimeError('未找到海南鸡饭 v2 本地直译模型（models\\whisper-large-v2-translate-zh-v0.2-st-ct2）')
     from .asr_runner import run_engine
     errs: list[str] = []
 
@@ -163,7 +163,7 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any], audio_p
         if ev.get('event') == 'fatal':
             errs.append(str(ev.get('error') or 'faster-whisper worker 启动失败'))
         elif ev.get('event') == 'loaded' and log:
-            log('海南鸡 v2 直译模型已载入: %s [%s]' % (ev.get('model'), ev.get('device')))
+            log('海南鸡饭 v2 直译模型已载入: %s [%s]' % (ev.get('model'), ev.get('device')))
 
     with tempfile.TemporaryDirectory(prefix='ass_chickenrice_') as td:
         out = Path(td) / 'translation.json'
@@ -171,11 +171,11 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any], audio_p
         rc = run_engine('chickenrice-translate', model['id'], jobs, settings, Path(td) / 'manifests',
                         on_event=on_event, log=log)
         if not out.exists() or out.stat().st_size < 2:
-            raise RuntimeError(errs[0] if errs else ('海南鸡 v2 直译 worker 未生成结果（退出码 %s）' % rc))
+            raise RuntimeError(errs[0] if errs else ('海南鸡饭 v2 直译 worker 未生成结果（退出码 %s）' % rc))
         payload = json.loads(out.read_text(encoding='utf-8'))
     segments = payload.get('segments') or []
     if log:
-        log('海南鸡 v2 直译完成：%s 段中文，对齐 %s 条原文字幕' % (len(segments), len(cues)))
+        log('海南鸡饭 v2 直译完成：%s 段中文，对齐 %s 条原文字幕' % (len(segments), len(cues)))
     aligned = align_translation_segments(cues, segments)
     if progress:
         progress(1, 1)

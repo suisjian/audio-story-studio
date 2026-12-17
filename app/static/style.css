@@ -431,3 +431,18 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 ::selection { background: rgba(223, 122, 62, .28); }
 :focus-visible { outline: 2px solid rgba(223, 122, 62, .55); outline-offset: 2px; }
 input, textarea, select { border-radius: 10px; }
+
+
+/* 右下角一键回到顶部 */
+.back-top {
+  position: fixed; right: 22px; bottom: 22px; z-index: 40;
+  width: 46px; height: 46px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: linear-gradient(135deg, #12392e, #154a3a);
+  color: #cfe4d6; box-shadow: 0 10px 26px rgba(8, 36, 28, .28);
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none; transform: translateY(8px);
+  transition: opacity .2s, transform .15s, background .15s;
+}
+.back-top.show { opacity: 1; pointer-events: auto; transform: none; }
+.back-top:hover { background: #14705c; color: #fff; transform: translateY(-2px); }

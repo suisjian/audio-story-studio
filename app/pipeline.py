@@ -789,7 +789,7 @@ def _process_batch(bid: str) -> None:
                       and trans_provider in ('deepseek', 'custom', 'local'))
     do_cr_compare = compare_wanted and (cr_compare_model is not None or bool(direct_engines))
     if compare_wanted and not do_cr_compare:
-        store.log(bid, '海南鸡 v2 直译对比已开启，但没有发现海南鸡 v2 模型，跳过翻译层对比。')
+        store.log(bid, '海南鸡饭 v2 直译对比已开启，但没有发现海南鸡饭 v2 模型，跳过翻译层对比。')
     if do_cr_compare:
         cmp_threshold = float(settings.get('translation_compare_threshold') or 0.5)
         for gi, g in enumerate(groups, 1):
@@ -837,7 +837,7 @@ def _process_batch(bid: str) -> None:
                             batch, 'chickenrice_compare', gi - 1, len(groups),
                             f'字幕校对 · 原文/翻译卡片 {gi}/{len(groups)}'),
                         log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
-                    direct_model_label = str((cr_compare_model or {}).get('label') or (cr_compare_model or {}).get('id') or '海南鸡 v2 · 直译')
+                    direct_model_label = str((cr_compare_model or {}).get('label') or (cr_compare_model or {}).get('id') or '海南鸡饭 v2 · 直译')
                 cmp_payload = chickenrice_translate.build_translation_compare(
                     orig_cues, tr_items, direct,
                     translated_provider=provider_label(trans_provider),
@@ -850,7 +850,7 @@ def _process_batch(bid: str) -> None:
                 st = cmp_payload.get('stats', {})
                 store.log(bid, f'{g["id"]}: 字幕校对卡片已生成（{st.get("total", 0)} 条；原文+翻译 / {direct_model_label}）')
             except Exception as e:
-                store.log(bid, f'{g["id"]}: 字幕校对（海南鸡 v2 直译）失败（不影响字幕结果）: {e}')
+                store.log(bid, f'{g["id"]}: 字幕校对（海南鸡饭 v2 直译）失败（不影响字幕结果）: {e}')
                 store.save(batch)
 
     # -------- Stage 5: summary --------

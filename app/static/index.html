@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>读取、翻译、总结 · Audio Story Studio</title>
+  <link rel="icon" type="image/png" href="/static/icon.png">
   <link rel="stylesheet" href="/static/style.css?v=0.3.0">
 </head>
 <body>
@@ -31,7 +32,7 @@
       <h1>把整袋音频丢进来，<br>剩下的让它读完。</h1>
       <p class="hero-lead">
         自动比对内容并去重，每组只识别一个代表文件。两套 ASR 分别识别同一段音频：
-        原文一致的段落直接采用，有分歧的留给你确认；若其中一套是海南鸡 v2 这类直译模型，则改为原文与译文对照。
+        原文一致的段落直接采用，有分歧的留给你确认；若其中一套是海南鸡饭 v2 这类直译模型，则改为原文与译文对照。
       </p>
       <div class="pipeline">
         <span>01 去重</span><i></i><span>02 双 ASR</span><i></i><span>03 共识原文</span><i></i><span>04 翻译</span><i></i><span>05 故事</span>
@@ -211,7 +212,7 @@
         </div>
         <div class="form-line"><button class="btn tiny ghost" id="btnRefreshModels" type="button">重新识别模型</button><span class="muted small" id="asrModelHint"></span></div>
         <div class="vram-hint" id="asrVramHint"></div>
-        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可分别选择 Qwen3-ASR、Whisper .pt、faster-whisper/CT2 模型（含海南鸡 v2 直译）。只跑一个 ASR 时把 ASR 次数设为 1。设备“自动”会在有 CUDA 时用显存，没有时用 CPU；显式选 CUDA 则缺 CUDA 会报错而不是静默回退。把模型目录放进 models 文件夹，打开设置会自动识别。注意：<b>海南鸡 v2 直译模型输出的是中文</b>（不是日文原文），不适合当校验 ASR（会与日文原文大量冲突），建议作为单 ASR 或“翻译方式 → 海南鸡 v2”使用。</p>
+        <p class="muted small">主 ASR 提供字幕时间轴，校验 ASR 逐段对照；两个下拉可分别选择 Qwen3-ASR、Whisper .pt、faster-whisper/CT2 模型（含海南鸡饭 v2 直译）。只跑一个 ASR 时把 ASR 次数设为 1。设备“自动”会在有 CUDA 时用显存，没有时用 CPU；显式选 CUDA 则缺 CUDA 会报错而不是静默回退。把模型目录放进 models 文件夹，打开设置会自动识别。注意：<b>海南鸡饭 v2 直译模型输出的是中文</b>（不是日文原文），不适合当校验 ASR（会与日文原文大量冲突），建议作为单 ASR 或“翻译方式 → 海南鸡饭 v2”使用。</p>
         <details class="advanced">
           <summary>高级：ASR 模型文件夹与 Python 运行环境</summary>
           <div class="field"><span>ASR 模型文件夹（软件根目录下的 models 文件夹；把模型放进去即可自动识别）</span>
@@ -221,7 +222,7 @@
             </div>
           </div>
           <div class="muted small" id="asrModelsDirHint"></div>
-          <p class="muted small">自动识别规则：<code>*.pt</code> → Whisper（openai-whisper）；<code>config.json + model.bin</code> → faster-whisper/CT2（含海南鸡 v2 translate-zh 模型）；含 <code>config.json</code> 且 model_type 为 qwen3_asr 的目录 → Qwen3-ASR；ForcedAligner 也会自动配套识别（不用单独填路径）。</p>
+          <p class="muted small">自动识别规则：<code>*.pt</code> → Whisper（openai-whisper）；<code>config.json + model.bin</code> → faster-whisper/CT2（含海南鸡饭 v2 translate-zh 模型）；含 <code>config.json</code> 且 model_type 为 qwen3_asr 的目录 → Qwen3-ASR；ForcedAligner 也会自动配套识别（不用单独填路径）。</p>
           <label class="field"><span>ASR Python 解释器 <small>— 需要装有 torch / whisper / qwen_asr / faster-whisper</small></span><input id="setAsrPython" type="text"></label>
           <label class="field"><span>ASR bootstrap 路径（每行一个，加到 sys.path）</span><textarea id="setBootstrap" rows="3"></textarea></label>
           <div class="two-col">
@@ -242,9 +243,9 @@
           </select>
         </label>
         <div class="check-row">
-          <label><input type="checkbox" id="setChickenriceCompare"> 字幕校对：翻译后再跑海南鸡 v2 直译，做“翻译字幕 vs 海南鸡直译”逐句对照</label>
+          <label><input type="checkbox" id="setChickenriceCompare"> 字幕校对：翻译后再跑海南鸡饭 v2 直译，做“翻译字幕 vs 海南鸡饭直译”逐句对照</label>
         </div>
-        <p class="muted small">开启后，文本翻译（deepseek / custom / local）完成后会额外用海南鸡 v2 直译一遍并生成“字幕校对”卡片：左侧是 ASR 原文 + 文本翻译，右侧是海南鸡 v2 直译（此模型不生成原文，只输出中文直译）。没有海南鸡 v2 模型时自动跳过。</p>
+        <p class="muted small">开启后，文本翻译（deepseek / custom / local）完成后会额外用海南鸡饭 v2 直译一遍并生成“字幕校对”卡片：左侧是 ASR 原文 + 文本翻译，右侧是海南鸡饭 v2 直译（此模型不生成原文，只输出中文直译）。没有海南鸡饭 v2 模型时自动跳过。</p>
         <div class="form-line"><button class="btn ghost small" id="btnClearTransCache" type="button">清除翻译缓存</button><span class="muted small" id="transCacheHint"></span></div>
         <p class="muted small">翻译按句缓存：重跑 / 中断后继续时，已翻过的句子直接复用、不再调用 API；只有新增或改动的句子才重新翻译。想全部重翻时点“清除翻译缓存”。</p>
         <details class="advanced" id="transApiDetails">
@@ -276,9 +277,9 @@
           <p class="muted small">本地小模型走 OpenAI 兼容的 /chat/completions 接口，例如 Ollama 的 http://127.0.0.1:11434/v1 或 LM Studio 的 http://127.0.0.1:1234/v1。模型需要先在对应工具里下载好。</p>
         </details>
         <details class="advanced" id="transChickenriceDetails">
-          <summary>海南鸡 v2 直译模型（仅用于“字幕校对”对照 / ASR 校验，不再作为翻译方式）</summary>
-          <label class="field"><span>本地直译模型（字幕校对用）</span><select id="setChickenriceModel"><option value="">自动（第一个已发现的海南鸡 v2 模型）</option></select></label>
-          <p class="muted small" id="chickenriceHint">海南鸡 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除。开启上面的“字幕校对”后，它会作为对照候选显示在校对卡片右侧；也可以把它放在“校验 ASR”里（会作为 ASR2 原始字幕导出）。</p>
+          <summary>海南鸡饭 v2 直译模型（仅用于“字幕校对”对照 / ASR 校验，不再作为翻译方式）</summary>
+          <label class="field"><span>本地直译模型（字幕校对用）</span><select id="setChickenriceModel"><option value="">自动（第一个已发现的海南鸡饭 v2 模型）</option></select></label>
+          <p class="muted small" id="chickenriceHint">海南鸡饭 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除。开启上面的“字幕校对”后，它会作为对照候选显示在校对卡片右侧；也可以把它放在“校验 ASR”里（会作为 ASR2 原始字幕导出）。</p>
         </details>
       </div>
 
@@ -348,6 +349,9 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<button id="btnBackTop" class="back-top" type="button" title="回到顶部" aria-label="回到顶部">
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
+</button>
 <script src="/static/app.js?v=0.3.0"></script>
 </body>
 </html>

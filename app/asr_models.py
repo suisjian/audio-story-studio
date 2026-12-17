@@ -175,7 +175,7 @@ def discover_models(settings: dict[str, Any] | None = None,
             direct_zh = ('translate' in low and ('zh' in low or 'chickenrice' in low)) or 'chickenrice' in low
             out.append({
                 'id': _engine_id('fw', d), 'backend': 'faster_whisper',
-                'label': ('海南鸡 v2 · 日→中直译 (CT2)' if direct_zh else 'Faster-Whisper · ' + d.name),
+                'label': ('海南鸡饭 v2 · 日→中直译 (CT2)' if direct_zh else 'Faster-Whisper · ' + d.name),
                 'path': str(d.resolve()), 'custom': True,
                 'task': 'translate' if direct_zh else 'transcribe',
                 'translate_capable': direct_zh,

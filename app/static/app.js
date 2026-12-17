@@ -108,7 +108,7 @@
   var PHASE_LABEL = {
     init: '准备中', scan: '扫描文件夹', probe: '读取元数据', dedupe: '内容去重', ready: '扫描完成',
     prep: '预处理音频', 'asr:whisper': 'Whisper 识别', 'asr:qwen3': 'Qwen3-ASR 识别',
-    consensus: '双 ASR 共识', translate: '翻译字幕', chickenrice_compare: '字幕校对 · 海南鸡直译对比', summary: '故事总结',
+    consensus: '双 ASR 共识', translate: '翻译字幕', chickenrice_compare: '字幕校对 · 海南鸡饭直译对比', summary: '故事总结',
     interrupted: '上次处理被中断', done: '全部完成', partial: '部分完成', needs_key: '等待 API Key'
   };
   var ENGINE_LABEL = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
@@ -241,7 +241,7 @@
     var legacyRepair = !!b.mixed_compare_legacy;
     var noticeText = b.notice || '';
     if (legacyRepair) {
-      var repairTip = '检测到旧版把日文原文字幕与海南鸡 v2 的中文直译直接逐字比对，结果被全部标成“待确认冲突”。请点“重新生成校对结果”：会跳过原文级冲突比对，原文采用正常 ASR 的日文原文字幕，海南鸡 v2 的输出改在“字幕校对”里按两侧原文/翻译卡片对照。';
+      var repairTip = '检测到旧版把日文原文字幕与海南鸡饭 v2 的中文直译直接逐字比对，结果被全部标成“待确认冲突”。请点“重新生成校对结果”：会跳过原文级冲突比对，原文采用正常 ASR 的日文原文字幕，海南鸡饭 v2 的输出改在“字幕校对”里按两侧原文/翻译卡片对照。';
       noticeText = noticeText ? (noticeText + ' ' + repairTip) : repairTip;
     }
     if (noticeText) { notice.textContent = noticeText; notice.hidden = false; } else notice.hidden = true;
@@ -708,7 +708,7 @@
     if (!origLabel && d.consensus && d.consensus.primary_engine) origLabel = engineLabel(d.consensus.primary_engine) || d.consensus.primary_engine;
     if (!origLabel) origLabel = 'ASR 原文字幕';
     var trLabel = cmp.translated_provider || '文本翻译';
-    var crLabel = cmp.direct_model || '海南鸡 v2 直译';
+    var crLabel = cmp.direct_model || '海南鸡饭 v2 直译';
     var h = '<div class="gd-block" id="translationCompare"><h3>字幕校对 · 原文 / 翻译卡片</h3>';
     h += '<div class="hint">左右两方各按“上面：原文卡片、下面：翻译卡片”展示：<br>' +
       '• <b>左侧 · ' + esc(origLabel) + '</b>：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = ' + esc(trLabel) + ' 的中文翻译。<br>' +
@@ -1120,14 +1120,14 @@
     if (!sel) return;
     var ms = (s && s.chickenrice_models) || ((s && s.asr_models) || []).filter(function (m) { return m.backend === 'faster_whisper' && m.translate_capable; });
     var cur = (s && s.chickenrice_model_id) || '';
-    sel.innerHTML = '<option value="">自动（第一个已发现的海南鸡 v2 模型）</option>' + ms.map(function (m) {
+    sel.innerHTML = '<option value="">自动（第一个已发现的海南鸡饭 v2 模型）</option>' + ms.map(function (m) {
       return '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + '</option>';
     }).join('');
     sel.value = (cur && ms.some(function (m) { return m.id === cur; })) ? cur : '';
     var hint = byId('chickenriceHint');
     if (hint) {
-      hint.textContent = (ms.length ? '已发现海南鸡 v2 本地直译模型：' + ms.map(function (m) { return m.label || m.id; }).join('、') + '。' : '未发现海南鸡 v2 模型（需要 models\\whisper-large-v2-translate-zh-v0.2-st-ct2，含 config.json 和 model.bin）。')
-        + ' 海南鸡 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除；它只用于“字幕校对”对照（或作为校验 ASR）。';
+      hint.textContent = (ms.length ? '已发现海南鸡饭 v2 本地直译模型：' + ms.map(function (m) { return m.label || m.id; }).join('、') + '。' : '未发现海南鸡饭 v2 模型（需要 models\\whisper-large-v2-translate-zh-v0.2-st-ct2，含 config.json 和 model.bin）。')
+        + ' 海南鸡饭 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除；它只用于“字幕校对”对照（或作为校验 ASR）。';
     }
   }
 
@@ -1643,6 +1643,14 @@
       } catch (e) { toast('停止失败：' + e.message); }
     });
     byId('btnDeleteBatch').addEventListener('click', deleteBatch);
+    var backTop = byId('btnBackTop');
+    function toggleBackTop() {
+      var y = window.scrollY || document.documentElement.scrollTop || 0;
+      backTop.classList.toggle('show', y > 240);
+    }
+    window.addEventListener('scroll', toggleBackTop, { passive: true });
+    toggleBackTop();
+    backTop.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
     var logBox = document.querySelector('.logbox');
     if (logBox) logBox.addEventListener('toggle', function () { if (logBox.open) loadLog(); });
   }
