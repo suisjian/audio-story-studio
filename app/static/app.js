@@ -1400,7 +1400,8 @@
       var h = dz.querySelector('h2'); if (h) h.textContent = '拖入音频文件或文件夹';
       var ps = dz.querySelectorAll('p');
       if (ps[0]) ps[0].textContent = '单个音频、多个音频、整个文件夹都可以；拖到窗口任意位置或点按钮选择。';
-      if (ps[1]) ps[1].textContent = '桌面版直接读本机文件，不经过浏览器，也不启动本地 HTTP 接口。';
+      // The old desktop/browser explanatory note is intentionally removed.
+      if (ps[1]) ps[1].remove();
     }
     var dirInput = byId('dirInput'); if (dirInput) dirInput.disabled = true;
   }
