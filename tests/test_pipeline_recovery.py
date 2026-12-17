@@ -78,6 +78,16 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
             pipeline._release('x')
             self.assertFalse(pipeline.request_cancel('x'))
 
+    def test_manual_ended_overrides_final_status(self):
+        batch = {'id': 'b', 'manual_ended': True,
+                 'groups': [{'status': 'done'}, {'status': 'failed'}],
+                 'stats': {}}
+        pipeline._finalize_batch_counts(batch)
+        self.assertEqual(batch['status'], 'ended')
+        batch2 = {'id': 'b2', 'groups': [{'status': 'done'}], 'stats': {}}
+        pipeline._finalize_batch_counts(batch2)
+        self.assertEqual(batch2['status'], 'done')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -446,3 +446,5 @@ input, textarea, select { border-radius: 10px; }
 }
 .back-top.show { opacity: 1; pointer-events: auto; transform: none; }
 .back-top:hover { background: #14705c; color: #fff; transform: translateY(-2px); }
+
+.status-ended { background: #e3e6df; color: #5a675c; }

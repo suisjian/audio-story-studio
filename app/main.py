@@ -644,6 +644,28 @@ def rescan_batch(bid: str):
     return {'ok': True}
 
 
+@app.post('/api/batches/{bid}/end')
+def end_batch(bid: str):
+    """Manually finish a task: stop if running and mark ended, keeping results.
+
+    Useful when some groups failed and the batch would otherwise stay 'partial'
+    forever; the user can acknowledge completion instead of being nagged to resume.
+    """
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        pipeline.request_cancel(bid)
+    b['manual_ended'] = True
+    b['status'] = 'ended'
+    b['error'] = None
+    b['notice'] = '已手动结束任务：保留已完成的结果；失败/未处理部分不再自动继续。如需补跑可点「继续处理」。'
+    b['progress'] = {'phase': 'ended', 'done': 0, 'total': 0, 'message': b['notice']}
+    store.log(bid, '用户手动结束任务')
+    store.save(b)
+    return {'ok': True, 'status': 'ended'}
+
+
 @app.post('/api/batches/{bid}/cancel')
 def cancel_batch(bid: str):
     """Stop a running batch: kills the current ASR worker at its next poll."""

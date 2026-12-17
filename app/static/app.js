@@ -103,13 +103,13 @@
 
   var STATUS_LABEL = {
     uploading: '上传中', queued_scan: '等待扫描', scanning: '扫描去重中', ready: '已扫描，待处理',
-    queued: '排队中', processing: '处理中', done: '已完成', partial: '部分完成，待继续', failed: '失败'
+    queued: '排队中', processing: '处理中', done: '已完成', partial: '部分完成，待继续', failed: '失败', ended: '已结束'
   };
   var PHASE_LABEL = {
     init: '准备中', scan: '扫描文件夹', probe: '读取元数据', dedupe: '内容去重', ready: '扫描完成',
     prep: '预处理音频', 'asr:whisper': 'Whisper 识别', 'asr:qwen3': 'Qwen3-ASR 识别',
     consensus: '双 ASR 共识', translate: '翻译字幕', chickenrice_compare: '字幕校对 · 海南鸡饭直译对比', summary: '故事总结',
-    interrupted: '上次处理被中断', done: '全部完成', partial: '部分完成', needs_key: '等待 API Key'
+    interrupted: '上次处理被中断', done: '全部完成', partial: '部分完成', ended: '已结束', needs_key: '等待 API Key'
   };
   var ENGINE_LABEL = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
   var STAGE_LABEL = {prep: '准备', consensus: '共识', translate: '翻译', chickenrice_compare: '直译对比', summary: '总结'};
@@ -269,6 +269,8 @@
     if (stopBtn) { stopBtn.hidden = !running; stopBtn.disabled = !running; }
     var rescanBtn = byId('btnRescan');
     if (rescanBtn) { rescanBtn.hidden = running || !(b.status === 'failed' && (!b.groups || !b.groups.length)); }
+    var endBtn = byId('btnEnd');
+    if (endBtn) { endBtn.hidden = !(running || b.status === 'partial' || b.status === 'failed'); }
     byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
     fillBatchOptions(b, running);
     renderBatchApplyButtons(b);
@@ -1617,6 +1619,15 @@
         await loadBatches(); await refreshCurrent();
         toast(repair ? '正在重新生成校对结果（不再误报冲突）…' : '继续处理已开始');
       } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
+    });
+    byId('btnEnd').addEventListener('click', async function () {
+      if (!state.currentId) return;
+      if (!confirm('结束任务将保留已完成的结果，失败/未处理部分不再自动继续。确定结束？')) return;
+      try {
+        await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/end', {});
+        toast('任务已结束');
+        await loadBatches(); await refreshCurrent();
+      } catch (e) { toast('结束失败：' + e.message); }
     });
     byId('btnRescan').addEventListener('click', async function () {
       if (!state.currentId) return;

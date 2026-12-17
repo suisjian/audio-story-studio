@@ -574,8 +574,8 @@ def _process_batch(bid: str) -> None:
                 g = by_id.get(j['id'])
                 if g is not None and g.get('stages', {}).get(f'asr:{engine}') != 'done':
                     g['status'] = 'pending'
-            batch['status'] = 'partial'
-            batch['notice'] = ('已手动停止处理。已完成的阶段保留，点击“继续处理”可从中断处继续。' if rc == -9
+            batch['status'] = 'ended' if batch.get('manual_ended') else 'partial'
+            batch['notice'] = ('已手动结束任务。已完成的阶段保留；如需补跑可点“继续处理”。' if rc == -9
                                else f'{engine} 识别长时间无响应，已自动终止。点击“继续处理”可重试。')
             batch['error'] = None
             _set_progress(batch, 'interrupted', 0, 0, batch['notice'])
@@ -915,7 +915,7 @@ def _process_batch(bid: str) -> None:
         elif g.get('status') != 'failed':
             g['status'] = 'pending'
     _finalize_batch_counts(batch)
-    _set_progress(batch, 'done' if batch['stats']['failed'] == 0 else 'partial',
+    _set_progress(batch, 'ended' if batch.get('manual_ended') else ('done' if batch['stats']['failed'] == 0 else 'partial'),
                   batch['stats']['done'], len(groups),
                   f'完成 {batch["stats"]["done"]}/{len(groups)} 段唯一音频')
     store.save(batch)
@@ -928,7 +928,9 @@ def _finalize_batch_counts(batch: dict[str, Any]) -> None:
     batch['stats']['done'] = done
     batch['stats']['failed'] = failed
     batch['stats']['conflicts'] = sum(int(g.get('conflict_count') or 0) for g in groups)
-    if failed == 0 and done == len(groups):
+    if batch.get('manual_ended'):
+        batch['status'] = 'ended'
+    elif failed == 0 and done == len(groups):
         batch['status'] = 'done'
     elif failed:
         batch['status'] = 'partial'
