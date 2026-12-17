@@ -1,30 +1,30 @@
 from __future__ import annotations
 
-"""Copy finished subtitles next to each source audio file.
+"""Copy finished subtitles out to the user's audio folders.
 
-Files are written next to the audio (same folder), using the audio stem and
-suffixes that cannot clash with common hand-written subtitle files:
+Layout (per unique audio group):
 
-    <stem>.original.srt   consensus source-language subtitle
-    <stem>.zh.srt         final Chinese translation
-    <stem>.bilingual.srt  original + Chinese
-    <stem>.ASR1.srt       raw subtitle from ASR1 (main / primary ASR)
-    <stem>.ASR2.srt       raw subtitle from ASR2 (verification / secondary ASR)
+* <audio stem>.zh.srt      final Chinese translation, written NEXT TO each
+                           source audio file (the deliverable people use).
+* <rep stem>.original.srt  final source-language subtitle, and
+* <rep stem>.bilingual.srt original + Chinese,
+  both written into a single archive sub-folder (字幕存档) created inside the
+  folder that contains all the batch's audio files, so audio folders stay clean.
+
+Raw per-engine ASR1 / ASR2 subtitles are intentionally NOT exported any more.
 """
 
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .consensus import units_for_engine
-from .subtitles import make_srt
-
-_SPECS = (
+# Final Chinese goes next to the audio; everything else goes to the archive folder.
+_ZH_SPEC = ('translated.srt', '.zh.srt')
+_ARCHIVE_SPECS = (
     ('original.srt', '.original.srt'),
-    ('translated.srt', '.zh.srt'),
     ('bilingual.srt', '.bilingual.srt'),
 )
+ARCHIVE_DIRNAME = '字幕存档'
 
 
 def _audio_paths(batch: dict[str, Any], group: dict[str, Any]) -> list[Path]:
@@ -60,112 +60,77 @@ def _audio_paths(batch: dict[str, Any], group: dict[str, Any]) -> list[Path]:
     return out
 
 
-def _asr_engine_order(gd: Path, group: dict[str, Any]) -> list[str]:
-    """ASR engines in execution order: index 0 = ASR1 (main), index 1 = ASR2 (verification)."""
-    order: list[str] = []
-
-    def add(e: Any) -> None:
-        e = str(e or '').strip()
-        if e and e not in order:
-            order.append(e)
-
-    c: dict[str, Any] | None = None
-    cp = gd / 'consensus.json'
-    if cp.is_file():
-        try:
-            loaded = json.loads(cp.read_text(encoding='utf-8'))
-            if isinstance(loaded, dict):
-                c = loaded
-        except Exception:
-            c = None
-    # 1) The pipeline records available_engines in [primary, secondary] order.
-    if isinstance(c, dict):
-        for e in c.get('available_engines') or []:
-            add(e)
-    # 2) asr_meta/stage keys are inserted in the order the engines ran.
-    for e in (group.get('asr_meta') or {}).keys():
-        add(e)
-    for k in (group.get('stages') or {}).keys():
-        k = str(k)
-        if k.startswith('asr:'):
-            add(k[4:])
-    # 3) Fall back to consensus roles, then any asr_*.json files on disk.
-    if isinstance(c, dict):
-        for e in (c.get('primary_engine'), c.get('secondary_engine')):
-            add(e)
-    if not order:
-        for p in sorted(gd.glob('asr_*.json')):
-            name = p.name
-            if name.startswith('asr_') and name.endswith('.json'):
-                add(name[4:-5])
-    return order
-
-
-def _asr_subtitle_specs(gd: Path, group: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Return [(slot, engine, srt_text), ...] for the raw ASR1 / ASR2 results."""
-    duration = float((group.get('representative') or {}).get('duration') or 0.0)
-    specs: list[tuple[str, str, str]] = []
-    for idx, engine in enumerate(_asr_engine_order(gd, group)):
-        if idx >= 2:
-            break
-        slot = f'ASR{idx + 1}'
-        p = gd / f'asr_{engine}.json'
-        if not p.is_file():
-            continue
-        try:
-            payload = json.loads(p.read_text(encoding='utf-8'))
-            units = units_for_engine(payload, engine, duration)
-            text = make_srt(units)
-        except Exception:
-            continue
-        if text.strip():
-            specs.append((slot, engine, text))
-    return specs
+def _archive_root(batch: dict[str, Any], group_dir: Path) -> Path:
+    """The folder that holds all the batch's audio; archive sub-folder lives here."""
+    root = Path(str(batch.get('source') or ''))
+    try:
+        if root.is_dir():
+            return root
+    except OSError:
+        pass
+    return group_dir
 
 
 def export_group_subtitles(group_dir: str | Path, batch: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
-    """Copy finished subtitles + raw ASR1/ASR2 subtitles next to each member audio."""
+    """Write final Chinese next to each audio; archive original/bilingual centrally."""
     gd = Path(group_dir)
-    available: list[tuple[str, Path]] = []
-    for name, suffix in _SPECS:
-        src = gd / name
-        try:
-            if src.is_file() and src.stat().st_size > 0:
-                available.append((suffix, src))
-        except OSError:
-            continue
-    asr_specs = _asr_subtitle_specs(gd, group)
     rec: dict[str, Any] = {'files': [], 'folders': [], 'at': datetime.now().astimezone().isoformat(timespec='seconds')}
-    if asr_specs:
-        rec['asr_slots'] = [{'slot': slot, 'engine': engine} for slot, engine, _ in asr_specs]
-    if not available and not asr_specs:
-        group['exported_subtitles'] = rec
-        return rec
     errors: list[str] = []
     files: list[str] = []
     folders: list[str] = []
-    for audio in _audio_paths(batch, group):
-        folder = audio.parent
-        for suffix, src in available:
-            dst = folder / (audio.stem + suffix)
+
+    def note(folder: Path) -> None:
+        f = str(folder)
+        if f not in folders:
+            folders.append(f)
+
+    # 1) Final Chinese next to every member audio.
+    zh_name, zh_suffix = _ZH_SPEC
+    zh_src = gd / zh_name
+    zh_ok = False
+    try:
+        zh_ok = zh_src.is_file() and zh_src.stat().st_size > 0
+    except OSError:
+        zh_ok = False
+    if zh_ok:
+        for audio in _audio_paths(batch, group):
+            dst = audio.parent / (audio.stem + zh_suffix)
             try:
-                dst.write_bytes(src.read_bytes())
+                dst.write_bytes(zh_src.read_bytes())
                 files.append(str(dst))
-                f = str(folder)
-                if f not in folders:
-                    folders.append(f)
+                note(audio.parent)
             except Exception as e:
                 errors.append(f'{dst}: {e}')
-        for slot, _engine, srt_text in asr_specs:
-            dst = folder / f'{audio.stem}.{slot}.srt'
-            try:
-                dst.write_text(srt_text, encoding='utf-8')
-                files.append(str(dst))
-                f = str(folder)
-                if f not in folders:
-                    folders.append(f)
-            except Exception as e:
-                errors.append(f'{dst}: {e}')
+
+    # 2) Original + bilingual into one archive sub-folder under the audio root.
+    rep = group.get('representative') or {}
+    rep_stem = Path(str(rep.get('path') or rep.get('rel') or group.get('id') or 'audio')).stem
+    archive_items: list[tuple[str, Path]] = []
+    for name, suffix in _ARCHIVE_SPECS:
+        src = gd / name
+        try:
+            if src.is_file() and src.stat().st_size > 0:
+                archive_items.append((suffix, src))
+        except OSError:
+            continue
+    if archive_items:
+        archive = _archive_root(batch, gd) / ARCHIVE_DIRNAME
+        try:
+            archive.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            errors.append(f'{archive}: {e}')
+            archive = None
+        if archive is not None:
+            rec['archive'] = str(archive)
+            for suffix, src in archive_items:
+                dst = archive / (rep_stem + suffix)
+                try:
+                    dst.write_bytes(src.read_bytes())
+                    files.append(str(dst))
+                    note(archive)
+                except Exception as e:
+                    errors.append(f'{dst}: {e}')
+
     rec['files'] = files
     rec['folders'] = folders
     if errors:

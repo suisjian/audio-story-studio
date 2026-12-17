@@ -777,14 +777,14 @@
           ' · 语种 ' + esc(m.language || '?') + ' · ' + esc(m.units == null ? '?' : m.units) + ' 段' +
           (m.elapsed != null ? ' · ' + esc(m.elapsed) + 's' : '') + '</div>';
       }
-      h += '<div>ASR1 = 主 ASR；ASR2 = 校验 ASR（若运行了第二次 ASR）。保存到音频文件夹时会同时写出 &lt;同名&gt;.ASR1.srt / &lt;同名&gt;.ASR2.srt。</div>';
+      h += '<div>ASR1 = 主 ASR；ASR2 = 校验 ASR（若运行了第二次 ASR）。它们的原始结果只留在软件内部用于校对，不再导出到音频文件夹。</div>';
       h += '</div></div>';
     }
 
     h += '<div class="gd-block"><h3>下载</h3>' + outputLinks(d) + '</div>';
     h += '<div class="gd-block"><h3>音频文件夹内的字幕</h3>' + exportedSubtitlesHtml(g) +
       '<div class="form-line"><button type="button" class="btn tiny ghost" id="btnExportSubtitles">保存到音频文件夹</button>' +
-      '<span class="muted small">写为 &lt;同名&gt;.ASR1.srt（主 ASR 原始字幕）/ &lt;同名&gt;.ASR2.srt（校验 ASR 原始字幕，若有）/ &lt;同名&gt;.original.srt / &lt;同名&gt;.zh.srt / &lt;同名&gt;.bilingual.srt</span></div></div>';
+      '<span class="muted small">中文 &lt;同名&gt;.zh.srt 写在音频旁；原文 / 双语集中存到音频根目录下的「字幕存档」文件夹</span></div></div>';
     h += '<div class="gd-block"><h3>故事总结</h3>' + storyHtml(d.story) + '</div>';
     h += conflictSection(d);
     h += translationCompareHtml(d);
@@ -1125,7 +1125,7 @@
     var hint = byId('chickenriceHint');
     if (hint) {
       hint.textContent = (ms.length ? '已发现海南鸡 v2 本地直译模型：' + ms.map(function (m) { return m.label || m.id; }).join('、') + '。' : '未发现海南鸡 v2 模型（需要 models\\whisper-large-v2-translate-zh-v0.2-st-ct2，含 config.json 和 model.bin）。')
-        + ' 海南鸡 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除；它只用于“字幕校对”对照（或作为校验 ASR，导出 ASR2 原始字幕）。';
+        + ' 海南鸡 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除；它只用于“字幕校对”对照（或作为校验 ASR）。';
     }
   }
 

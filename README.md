@@ -99,7 +99,7 @@
 - 新增 **faster-whisper / CTranslate2 ASR 后端**：`models/` 中带 `config.json + model.bin` 的目录自动识别为 CT2 模型（id 前缀 `fw__`）。`whisper-large-v2-translate-zh-v0.2-st-ct2` 被识别为 `task=translate` 的 **海南鸡 v2 · 日→中直译 (CT2)**，会出现在主/校验 ASR 下拉里。⚠ 它输出中文，不是日文原文：做校验 ASR 时不会参与原文级冲突比对（见上），只作为中文翻译候选与校对卡片右侧输出；不再作为“翻译方式”选项。
 - 新增 `faster_whisper_compute_type`（auto / float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8）：同一个 CT2 模型可以用精度档省显存/换速度。
 - 新增 `asr_device`（auto / cuda / cpu，默认 **auto**）：所有本地 ASR 共用；auto 有 CUDA 用显存、没有则 CPU；显式选 CUDA 且无 CUDA/显存不足会报错。
-- **「翻译方式」已移除海南鸡 v2 选项**：翻译方式现在只可选 `deepseek / custom / local / none`；旧 settings/批次里的 `translation_provider='chickenrice'` 自动回退为 `deepseek`（文本翻译）。海南鸡 v2 只保留两个用途：① 校验 ASR（ASR2，原始输出导出为 `<同名>.ASR2.srt`，不参与原文级冲突）；② “字幕校对”的对照候选（`chickenrice_compare` 默认开，模型由 `chickenrice_model_id` 选定；若校验 ASR 已是海南鸡则直接复用其输出）。`chickenrice_translate.py` 的 `translate_cues` 仍用于校对候选生成。另有 `custom` 第三方中转 API（`custom_llm_base_url / custom_llm_model / custom_llm_api_key / custom_llm_temperature`）和独立 `chickenrice_model_id`。
+- **「翻译方式」已移除海南鸡 v2 选项**：翻译方式现在只可选 `deepseek / custom / local / none`；旧 settings/批次里的 `translation_provider='chickenrice'` 自动回退为 `deepseek`（文本翻译）。海南鸡 v2 只保留两个用途：① 校验 ASR（ASR2，原始输出仅留内部用于校对，不参与原文级冲突、不导出）；② “字幕校对”的对照候选（`chickenrice_compare` 默认开，模型由 `chickenrice_model_id` 选定；若校验 ASR 已是海南鸡则直接复用其输出）。`chickenrice_translate.py` 的 `translate_cues` 仍用于校对候选生成。另有 `custom` 第三方中转 API（`custom_llm_base_url / custom_llm_model / custom_llm_api_key / custom_llm_temperature`）和独立 `chickenrice_model_id`。
 - **总结 API 完全独立配置**：`summary_provider` 可选 deepseek / custom / local，分别读取 `summary_deepseek_*`、`summary_custom_llm_*`、`summary_local_llm_*`，不再复用翻译区域的任何 Base URL / API Key / 模型。设置 → ③ 总结里有三组独立表单（DeepSeek 官方 / 第三方中转 / 本地小模型）和独立的清除 Key 按钮。旧的 `summary_provider='inherit'` 自动迁移为 `deepseek`；旧设置文件第一次加载时会把翻译的 API 配置复制一份作为总结的初始值，之后各改各的互不影响。总结阶段调用 `chat(..., purpose='summary')`，缺失所需总结 Key 时提示到“设置 → ③ 总结”配置。
 - **拖入音频后不再自动开始**：拖入/选文件夹/上传扫描完成后批次进入 ready，按钮显示“开始处理”；可先在“本批次流程选项”里选 ASR 次数/对比/翻译方式/总结，再点“开始处理”或“应用并继续处理”。API 的 `auto_process` 默认改为 false。如当前批次刚扫描未开始，保存设置后新的全局流程选项也会同步到它。
 - **中断恢复 + 手动停止 + 卡死看门狗 + ASR 实时进度**：
@@ -152,12 +152,11 @@
 
 - 冲突区上方新增“一键应用整份 ASR 字幕”按钮：主 ASR 的引擎一个、校验 ASR 的引擎一个；点击后会确认“覆盖人工选择”，然后本组全部 needs_review 冲突统一采用该引擎的候选文本，清空待确认队列，并自动继续翻译、总结。
 - 批次顶部新增动态的“整批应用 <ASR> 字幕”按钮：按本批实际用到的 ASR 模型生成（双 ASR 会有两个，自定义模型也会列出）；点哪个就给全批所有有冲突的组统一采用该 ASR，并自动开始继续处理。
-- 每个组处理完成（以及组详情里的“保存到音频文件夹”）时，会把最终字幕 + 两套 ASR 原始字幕写到每个源音频所在目录（重复音频的每个成员目录都写）：
-  - `<音频同名>.ASR1.srt`：**主 ASR（ASR1）**的原始识别字幕（如 Whisper large-v3 的日文原文字幕）
-  - `<音频同名>.ASR2.srt`：**校验 ASR（ASR2）**的原始输出字幕（如海南鸡 v2 的中文直译；只运行一次 ASR 时不生成）
-  - `<音频同名>.original.srt`（最终原文字幕）、`<音频同名>.zh.srt`（中文翻译）、`<音频同名>.bilingual.srt`（双语）
-  - ASR1/ASR2 顺序 = 执行顺序：主 ASR 为 ASR1、校验 ASR 为 ASR2；组详情的“两套 ASR”也按 `ASR1 · 模型` / `ASR2 · 模型` 标注。
-  - 已有旧批次无需重新翻译：打开组详情点一次「保存到音频文件夹」即可把 `.ASR1.srt` / `.ASR2.srt` 补写到源目录（同时重写原三份最终字幕）。
+- 每个组处理完成（以及组详情里的“保存到音频文件夹”）时，按下面布局导出（**不再导出 ASR1/ASR2 原始字幕**）：
+  - **中文成品** `<音频同名>.zh.srt`：写在**每个源音频所在目录**（重复音频的每个成员目录都写），即音频旁直接可用的中文字幕。
+  - **原文 / 双语** `<代表音频名>.original.srt`、`<代表音频名>.bilingual.srt`：集中写到**本批全部音频所在根目录下新建的「字幕存档」子文件夹**（`ARCHIVE_DIRNAME='字幕存档'`），保持音频目录干净。
+  - 组详情的“两套 ASR”仍按 `ASR1 · 模型` / `ASR2 · 模型` 标注（仅内部标识，原始结果留在 data/batches 内用于校对，不导出）。
+  - 已有旧批次无需重新翻译：打开组详情点一次「保存到音频文件夹」即按新布局重写（旧的 `.ASR1/.ASR2` 文件不会自动删除，可手动清理）。
 - `group.exported_subtitles` 记录文件/目录与时间，页面的“音频文件夹内的字幕”区会列出实际写入路径；`POST /api/batches/{bid}/groups/{gid}/export-subtitles` 可手动重写。
 - 现有批次已立即补写：音声目录 24 个 .srt、EX 目录 12 个 .srt（每音频 3 份）。
 
@@ -446,7 +445,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-52 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录（含 ASR1/ASR2 原始字幕导出）、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言、打开/自动创建 models 文件夹并启动资源管理器（mock os.startfile）的回归测试、直译型 CT2 模型（不输出原文）与普通 ASR/转录型 CT2 的区分（is_translate_only）、移除海南鸡 v2 翻译方式后旧 translation_provider=chickenrice / summary_provider=inherit 的迁移回退、启动时 stale processing/queued/scanning/queued_scan/uploading 批次恢复为 partial（保留已完成阶段、跳过仍在运行的批次）、request_cancel 仅在批次运行时生效且置位取消事件。
+52 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录（中文在音频旁、原文/双语集中到「字幕存档」、不导出 ASR1/ASR2）、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言、打开/自动创建 models 文件夹并启动资源管理器（mock os.startfile）的回归测试、直译型 CT2 模型（不输出原文）与普通 ASR/转录型 CT2 的区分（is_translate_only）、移除海南鸡 v2 翻译方式后旧 translation_provider=chickenrice / summary_provider=inherit 的迁移回退、启动时 stale processing/queued/scanning/queued_scan/uploading 批次恢复为 partial（保留已完成阶段、跳过仍在运行的批次）、request_cancel 仅在批次运行时生效且置位取消事件。
 
 已在本机做过端到端验证（data/test_input）：
 
