@@ -78,7 +78,7 @@ def build_asr_docx(payload: dict[str, Any], source_name: str = '') -> bytes:
         meta_bits.append('时间戳：ForcedAligner' if payload.get('used_aligner') else '时间戳：无')
     elif backend == 'whisper':
         meta_bits.append('识别引擎：Whisper large-v3')
-        meta_bits.append('时间戳：word_timestamps')
+        meta_bits.append('时间戳：段级')
     elif backend == 'faster_whisper':
         meta_bits.append('识别引擎：Faster-Whisper (CTranslate2)')
         if payload.get('task'):

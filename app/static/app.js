@@ -601,7 +601,7 @@
     var h = '<div class="doc-stats">' +
       docStat('语种', data.language || '—') + docStat('文本段', items.length) +
       docStat('耗时', data.elapsed == null ? '—' : (data.elapsed + ' 秒')) +
-      docStat('时间戳', isQ ? (data.used_aligner ? 'ForcedAligner' : '无') : 'word_timestamps') + '</div>';
+      docStat('时间戳', isQ ? (data.used_aligner ? 'ForcedAligner' : '段级') : '段级') + '</div>';
     h += '<h3 class="doc-h">识别全文</h3><div class="doc-prose">' + docProseHtml(data.text) + '</div>';
     if (items.length) {
       h += '<details class="doc-details"><summary>带时间戳明细 · ' + items.length + ' 条</summary><div class="doc-lines">';

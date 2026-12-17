@@ -169,7 +169,10 @@ def _run_whisper(job, cfg, ctx):
         compression_ratio_threshold=2.4,
         logprob_threshold=-1.0,
         no_speech_threshold=0.6,
-        word_timestamps=True,
+        # Segment-level timestamps only: word-level DTW alignment is the main
+        # slowdown (and falls back to a slow path without Triton).  Subtitles,
+        # review windows and chunk cuts all use segment times, so words are unused.
+        word_timestamps=False,
     )
     if lang and lang != 'auto':
         kwargs['language'] = lang
@@ -203,16 +206,6 @@ def _run_whisper(job, cfg, ctx):
                 'avg_logprob': sg.get('avg_logprob'),
                 'no_speech_prob': sg.get('no_speech_prob'),
             }
-            words = []
-            for w in sg.get('words') or []:
-                try:
-                    words.append({'word': str(w.get('word') or ''), 'start': round(off + float(w.get('start', 0.0)), 3),
-                                  'end': round(off + float(w.get('end', 0.0)), 3),
-                                  'probability': w.get('probability')})
-                except Exception:
-                    pass
-            if words:
-                seg['words'] = words
             segs.append(seg)
         chunks[str(i)] = segs
         _save_parts(job['out'], bounds, chunks)
