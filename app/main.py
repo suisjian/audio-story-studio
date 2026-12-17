@@ -22,6 +22,12 @@ from .store import atomic_write_json, store
 ROOT_DIR = config.ROOT_DIR
 STATIC_DIR = ROOT_DIR / 'app' / 'static'
 config.init_settings()
+try:
+    # A previous app process may have been closed while a batch was running.
+    # Mark those stale 'processing' batches as resumable before serving the UI.
+    pipeline.recover_interrupted()
+except Exception:
+    pass
 
 app = FastAPI(title='Audio Story Studio', version='0.3.0')
 

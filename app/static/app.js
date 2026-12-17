@@ -109,7 +109,7 @@
     init: '准备中', scan: '扫描文件夹', probe: '读取元数据', dedupe: '内容去重', ready: '扫描完成',
     prep: '预处理音频', 'asr:whisper': 'Whisper 识别', 'asr:qwen3': 'Qwen3-ASR 识别',
     consensus: '双 ASR 共识', translate: '翻译字幕', chickenrice_compare: '字幕校对 · 海南鸡直译对比', summary: '故事总结',
-    done: '全部完成', partial: '部分完成', needs_key: '等待 API Key'
+    interrupted: '上次处理被中断', done: '全部完成', partial: '部分完成', needs_key: '等待 API Key'
   };
   var ENGINE_LABEL = {qwen3: 'Qwen3-ASR 1.7B', whisper: 'Whisper large-v3'};
   var STAGE_LABEL = {prep: '准备', consensus: '共识', translate: '翻译', chickenrice_compare: '直译对比', summary: '总结'};

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import threading
 import time
@@ -42,6 +43,46 @@ def _release(bid: str) -> None:
 def is_running(bid: str) -> bool:
     with _guard:
         return bid in _running
+
+
+def recover_interrupted() -> list[str]:
+    """Mark batches left in 'processing'/'queued' by a previous app process as resumable.
+
+    Pipeline threads live in memory only.  If the app window is closed, rebuilt or
+    crashes while a batch is running, batch.json still says 'processing' even
+    though no worker exists; the UI would then show '处理中…' forever with the
+    button disabled.  On startup we turn those stale states into 'partial' with
+    an explicit notice so the user can click “继续处理”.  Completed stages are
+    kept; a stage that had not produced its result file yet runs again.
+    """
+    changed: list[str] = []
+    try:
+        batches = list(store.list())
+    except Exception:
+        return changed
+    for b in batches:
+        try:
+            bid = str(b.get('id') or '')
+            if not bid or is_running(bid):
+                continue
+            if b.get('status') not in ('processing', 'queued'):
+                continue
+            old_phase = str((b.get('progress') or {}).get('phase') or '')
+            msg = '上次处理被中断（软件在运行中被关闭/重启）。已完成的阶段会保留，点击“继续处理”从未完成的阶段继续。'
+            b['status'] = 'partial'
+            b['error'] = None
+            b['notice'] = msg
+            p = b.setdefault('progress', {})
+            p['phase'] = 'interrupted'
+            p['done'] = 0
+            p['total'] = 0
+            p['message'] = msg
+            store.save(b)
+            store.log(bid, f'{msg}（中断时阶段: {old_phase}）')
+            changed.append(bid)
+        except Exception:
+            continue
+    return changed
 
 
 def _exec(task, *args) -> None:
@@ -481,8 +522,36 @@ def _process_batch(bid: str) -> None:
             else:
                 store.log(bid, f'ASR {engine} event: {str(ev)[:500]}')
 
+        # Long Whisper/Qwen runs print tqdm progress (e.g. "[whisper]  24%|...").
+        # Surface that percentage in batch.progress so the UI does not look frozen
+        # at 0/1 for many minutes.  Writes are throttled (~1s) to keep disk I/O low.
+        _prog_state = {'pct': -1, 'at': 0.0}
+
+        def _worker_log(m: str, engine: str = engine) -> None:
+            store.log(bid, m)
+            try:
+                mm = re.search(r'(\d{1,3})%\|', m or '')
+                if not mm:
+                    return
+                pct = max(0, min(100, int(mm.group(1))))
+                now = time.time()
+                if pct == _prog_state['pct']:
+                    return
+                if pct < 100 and (now - _prog_state['at']) < 1.0:
+                    return
+                _prog_state['pct'] = pct
+                _prog_state['at'] = now
+                total_jobs = max(1, int(progress_holder['total'] or 1))
+                base = int(progress_holder['done'] or 0)
+                overall = int(round((base + pct / 100.0) / total_jobs * 100))
+                overall = max(0, min(100, overall))
+                _set_progress(batch, f'asr:{engine}', overall, 100,
+                              f'{engine} 识别中… {overall}%（第 {base + 1}/{total_jobs} 个任务 {pct}%）')
+            except Exception:
+                pass
+
         rc = run_engine(bid, engine, jobs, settings, store.batch_dir(bid) / 'manifests',
-                        on_event=on_event, log=lambda m: store.log(bid, m))
+                        on_event=on_event, log=_worker_log)
         for j in jobs:
             g = by_id.get(j['id'])
             if g is None:
