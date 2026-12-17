@@ -1426,7 +1426,7 @@
 
   function setupDesktopUi() {
     if (!window.__DESKTOP__) return;
-    document.title = '音频故事档案 · Audio Story Studio（桌面版）';
+    document.title = '读取、翻译、总结 · Audio Story Studio（桌面版）';
     var dz = byId('dropzone');
     if (dz) {
       var h = dz.querySelector('h2'); if (h) h.textContent = '拖入音频文件或文件夹';

@@ -330,7 +330,7 @@ def main() -> None:
 
     api = DesktopApi()
     window = webview.create_window(
-        '音频故事档案 · Audio Story Studio',
+        '读取、翻译、总结 · Audio Story Studio',
         html=build_desktop_html(),
         js_api=api,
         width=1440,

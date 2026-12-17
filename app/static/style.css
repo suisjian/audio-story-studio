@@ -393,3 +393,41 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .model-folder-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .model-folder-path { flex: 1 1 320px; min-width: 200px; padding: 8px 10px; border: 1px solid #e2dccb; border-radius: 8px; background: #fbfaf5; font-size: 12px; color: #3d382c; word-break: break-all; user-select: all; }
 .model-folder-row .btn { white-space: nowrap; }
+
+
+/* ===== 视觉统一：顶栏 / 滚动条 / 拖拽按钮间距 / 细节 ===== */
+/* 顶栏改为与主视觉一致的深绿渐变，文字浅色 */
+.topbar {
+  background: linear-gradient(120deg, #0e2c25 0%, #12392e 60%, #154a3a 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  box-shadow: 0 10px 30px rgba(8, 36, 28, .18);
+}
+.brand-title { color: #f3f1e5; }
+.brand-sub { color: rgba(207, 228, 214, .62); }
+.brand-mark span { background: var(--mint); }
+.ghost-link { color: rgba(207, 228, 214, .78); }
+.ghost-link:hover { background: rgba(255, 255, 255, .08); color: #ffffff; }
+.topbar .btn.ghost { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); color: #eef9f0; }
+.topbar .btn.ghost:hover { background: rgba(255, 255, 255, .14); }
+.topbar .btn.dark { background: var(--accent); color: #2c1509; box-shadow: 0 8px 22px rgba(200, 100, 48, .28); }
+.topbar .btn.dark:hover { background: #e68a53; }
+
+/* 拖拽区两个按钮：横向排布并留出间距 */
+.drop-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 6px; }
+.drop-actions .btn { padding: 10px 22px; }
+
+/* 滚动条与页面风格统一（细、圆角、绿调） */
+* { scrollbar-width: thin; scrollbar-color: rgba(15, 90, 73, .38) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 90, 73, .30); border-radius: 999px;
+  border: 3px solid transparent; background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(15, 90, 73, .5); border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* 细节：选区 / 焦点 / 输入圆角统一 */
+::selection { background: rgba(223, 122, 62, .28); }
+:focus-visible { outline: 2px solid rgba(223, 122, 62, .55); outline-offset: 2px; }
+input, textarea, select { border-radius: 10px; }

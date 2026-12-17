@@ -35,7 +35,7 @@ def main() -> None:
     port = a.port or _free_port(8787)
     url = f'http://{a.host}:{port}'
     print('=' * 56)
-    print('  音频故事档案 · Audio Story Studio')
+    print('  读取、翻译、总结 · Audio Story Studio')
     print(f'  地址: {url}')
     print('  按 Ctrl+C 停止')
     print('=' * 56)

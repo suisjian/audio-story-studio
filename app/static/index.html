@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>音频故事档案 · Audio Story Studio</title>
+  <title>读取、翻译、总结 · Audio Story Studio</title>
   <link rel="stylesheet" href="/static/style.css?v=0.3.0">
 </head>
 <body>
@@ -13,8 +13,8 @@
       <span></span><span></span><span></span><span></span><span></span>
     </div>
     <div>
-      <div class="brand-title">音频故事档案</div>
-      <div class="brand-sub">AUDIO STORY STUDIO</div>
+      <div class="brand-title">读取、翻译、总结</div>
+      <div class="brand-sub">READ · TRANSLATE · SUMMARIZE</div>
     </div>
   </div>
   <div class="top-actions">
@@ -47,8 +47,10 @@
       </div>
       <h2>拖入音频文件或文件夹</h2>
       <p>单个音频、多个音频、整个文件夹都可以；也可以点下方按钮选择。</p>
-      <button class="btn light" id="btnChooseDir" type="button">选择文件夹</button>
-      <button class="btn light" id="btnChooseFile" type="button">选择音频文件</button>
+      <div class="drop-actions">
+        <button class="btn light" id="btnChooseDir" type="button">选择文件夹</button>
+        <button class="btn light" id="btnChooseFile" type="button">选择音频文件</button>
+      </div>
       <input id="fileInput" type="file" accept="audio/*,.mp4,.mkv,.m4v,.webm" multiple hidden>
       <input id="dirInput" type="file" webkitdirectory multiple hidden>
       <p class="drop-small">文件很大？用下方的「本机路径」直接扫描，不复制原文件。</p>
