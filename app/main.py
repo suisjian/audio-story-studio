@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import asr_models, config, dedupe, pipeline, vram
+from . import asr_models, config, dedupe, pipeline, translation_cache, vram
 from .consensus import apply_engine_to_conflicts, public_conflicts, resolve_unit, write_consensus_files
 from .subtitle_export import export_group_subtitles
 from .store import atomic_write_json, store
@@ -69,6 +69,7 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     out['asr_preflight'] = vram.preflight(s)
     out['chickenrice_models'] = [{'id': m['id'], 'label': m.get('label') or m['id'], 'path': m.get('path')}
                                   for m in asr_models.chickenrice_models(s)]
+    out['translation_cache_size'] = translation_cache.size()
     return out
 
 
@@ -800,6 +801,12 @@ def export_group_subtitles_to_audio(bid: str, gid: str):
     store.log(bid, f'{gid}: 字幕已保存到音频文件夹（{len(rec["files"])} 个文件）')
     store.save(b)
     return {'ok': True, 'exported_subtitles': rec}
+
+
+@app.post('/api/translation-cache/clear')
+def clear_translation_cache():
+    translation_cache.clear()
+    return {'ok': True, 'size': 0}
 
 
 @app.get('/api/health')

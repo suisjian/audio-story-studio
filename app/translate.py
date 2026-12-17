@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
-from .llm import LLMError, chat, extract_json
+from . import translation_cache
+from .llm import LLMError, chat, extract_json, model_name
 from .subtitles import make_srt
 
 
@@ -93,63 +94,76 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
     if max_cues is None:
         max_cues = int(settings.get('translate_batch_cues') or 40)
     batches = _batch_cues(cues, max_chars, max_cues)
+    model = model_name(settings, provider)
     result: dict[int, str] = {}
     for bi, batch in enumerate(batches, 1):
-        data = None
-        last_out = ''
-        for attempt in range(3):
-            last_out = chat(settings, _batch_messages(batch, glossary),
-                            max_tokens=min(8000, 600 + len(batch) * 160),
-                            temperature=0.2 if attempt == 0 else 0.1, provider=provider)
-            try:
-                data = extract_json(last_out)
-            except Exception:
-                data = None
-            if isinstance(data, dict) and isinstance(data.get('translations'), list):
-                break
-            data = None
-        if data is None:
-            salv = _salvage_translations(last_out)
-            if salv:
-                data = {'translations': [{'id': k, 'text': v} for k, v in salv.items()]}
-        if data is None:
-            raise LLMError('翻译返回不是合法 JSON/结构（长度 ' + str(len(last_out)) + '）: ' + last_out[:200])
-        items = data.get('translations')
+        # Sentence-level cache: sentences already translated (even by an
+        # interrupted run) are reused for free; only the rest go to the LLM.
+        keys = [translation_cache.make_key(provider, model, it['text'], glossary) for it in batch]
+        cached = translation_cache.get_many(keys)
         local: dict[int, str] = {}
-        for it in items:
-            if not isinstance(it, dict):
-                continue
-            try:
-                i = int(it.get('id'))
-            except Exception:
-                continue
-            txt = str(it.get('text') or '').strip()
-            if txt:
-                local[i] = txt
-        missing = [it for it in batch if it['id'] not in local]
-        if missing:
-            retry_msg = _batch_messages(missing, glossary)
-            retry_msg.append({'role': 'user', 'content': '上次输出漏了这些 id：' + ','.join(str(x['id']) for x in missing) + '。请只返回这些条目的 JSON。'})
-            out2 = chat(settings, retry_msg, max_tokens=min(6000, 300 + len(missing) * 120), provider=provider)
-            try:
-                data2 = extract_json(out2)
-            except Exception:
-                data2 = None
-            if isinstance(data2, dict) and isinstance(data2.get('translations'), list):
-                for it in data2.get('translations') or []:
-                    try:
-                        i = int(it.get('id'))
-                    except Exception:
-                        continue
-                    txt = str(it.get('text') or '').strip()
-                    if txt:
-                        local[i] = txt
-            else:
-                for i, txt in _salvage_translations(out2).items():
+        for it, k in zip(batch, keys):
+            if k in cached:
+                local[it['id']] = cached[k]
+        todo = [it for it in batch if it['id'] not in local]
+        if todo:
+            data = None
+            last_out = ''
+            for attempt in range(3):
+                last_out = chat(settings, _batch_messages(todo, glossary),
+                                max_tokens=min(8000, 600 + len(todo) * 160),
+                                temperature=0.2 if attempt == 0 else 0.1, provider=provider)
+                try:
+                    data = extract_json(last_out)
+                except Exception:
+                    data = None
+                if isinstance(data, dict) and isinstance(data.get('translations'), list):
+                    break
+                data = None
+            if data is None:
+                salv = _salvage_translations(last_out)
+                if salv:
+                    data = {'translations': [{'id': k, 'text': v} for k, v in salv.items()]}
+            if data is None:
+                raise LLMError('翻译返回不是合法 JSON/结构（长度 ' + str(len(last_out)) + '）: ' + last_out[:200])
+            for it in data.get('translations'):
+                if not isinstance(it, dict):
+                    continue
+                try:
+                    i = int(it.get('id'))
+                except Exception:
+                    continue
+                txt = str(it.get('text') or '').strip()
+                if txt:
                     local[i] = txt
-        still = [it['id'] for it in batch if it['id'] not in local]
-        if still:
-            raise LLMError(f'翻译缺少这些条目: {still[:20]}')
+            missing = [it for it in todo if it['id'] not in local]
+            if missing:
+                retry_msg = _batch_messages(missing, glossary)
+                retry_msg.append({'role': 'user', 'content': '上次输出漏了这些 id：' + ','.join(str(x['id']) for x in missing) + '。请只返回这些条目的 JSON。'})
+                out2 = chat(settings, retry_msg, max_tokens=min(6000, 300 + len(missing) * 120), provider=provider)
+                try:
+                    data2 = extract_json(out2)
+                except Exception:
+                    data2 = None
+                if isinstance(data2, dict) and isinstance(data2.get('translations'), list):
+                    for it in data2.get('translations') or []:
+                        try:
+                            i = int(it.get('id'))
+                        except Exception:
+                            continue
+                        txt = str(it.get('text') or '').strip()
+                        if txt:
+                            local[i] = txt
+                else:
+                    for i, txt in _salvage_translations(out2).items():
+                        local[i] = txt
+            still = [it['id'] for it in todo if it['id'] not in local]
+            if still:
+                raise LLMError(f'翻译缺少这些条目: {still[:20]}')
+            translation_cache.put_many({
+                translation_cache.make_key(provider, model, it['text'], glossary): local[it['id']]
+                for it in todo if local.get(it['id'])
+            })
         result.update(local)
         if progress:
             progress(bi, len(batches))

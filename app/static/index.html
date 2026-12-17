@@ -242,6 +242,8 @@
           <label><input type="checkbox" id="setChickenriceCompare"> 字幕校对：翻译后再跑海南鸡 v2 直译，做“翻译字幕 vs 海南鸡直译”逐句对照</label>
         </div>
         <p class="muted small">开启后，文本翻译（deepseek / custom / local）完成后会额外用海南鸡 v2 直译一遍并生成“字幕校对”卡片：左侧是 ASR 原文 + 文本翻译，右侧是海南鸡 v2 直译（此模型不生成原文，只输出中文直译）。没有海南鸡 v2 模型时自动跳过。</p>
+        <div class="form-line"><button class="btn ghost small" id="btnClearTransCache" type="button">清除翻译缓存</button><span class="muted small" id="transCacheHint"></span></div>
+        <p class="muted small">翻译按句缓存：重跑 / 中断后继续时，已翻过的句子直接复用、不再调用 API；只有新增或改动的句子才重新翻译。想全部重翻时点“清除翻译缓存”。</p>
         <details class="advanced" id="transApiDetails">
           <summary>API 翻译设置（DeepSeek 官方 / 可改 Base URL 用中转站）</summary>
           <label class="field"><span>API Key <small id="keyHint"></small></span><input id="setApiKey" type="password" placeholder="留空则保持现有 Key" autocomplete="off"></label>

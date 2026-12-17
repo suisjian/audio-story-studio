@@ -1212,6 +1212,8 @@
     byId('setCustomKey').value = '';
     byId('customKeyHint').textContent = s.custom_llm_api_key_set ? ('已设置 · ' + s.custom_llm_api_key_hint) : '未设置';
     fillChickenriceSelect(s);
+    var tch = byId('transCacheHint');
+    if (tch) tch.textContent = '翻译缓存：' + (s.translation_cache_size || 0) + ' 句（重跑/续翻时复用，不重复花钱）';
     byId('setAsrCompare').disabled = byId('setAsrCount').value === '1';
     updateAsrModelHint(s);
     updateVramHint();
@@ -1613,6 +1615,14 @@
         await loadBatches(); await refreshCurrent();
         toast(repair ? '正在重新生成校对结果（不再误报冲突）…' : '继续处理已开始');
       } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
+    });
+    byId('btnClearTransCache').addEventListener('click', async function () {
+      if (!confirm('清除翻译缓存后，下次翻译将全部重新调用 API。确定？')) return;
+      try {
+        await jsonPost('/api/translation-cache/clear', {});
+        var tch = byId('transCacheHint'); if (tch) tch.textContent = '翻译缓存：0 句（重跑/续翻时复用，不重复花钱）';
+        toast('翻译缓存已清除');
+      } catch (e) { toast('清除失败：' + e.message); }
     });
     byId('btnStop').addEventListener('click', async function () {
       if (!state.currentId) return;

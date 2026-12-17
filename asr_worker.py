@@ -86,6 +86,77 @@ def _load_whisper(cfg):
     return out
 
 
+CHUNK_SECONDS = 120.0
+
+
+def _load_audio_array(path, backend):
+    if backend == 'whisper':
+        import whisper
+        return whisper.load_audio(path)
+    from faster_whisper.audio import decode_audio
+    return decode_audio(path, sampling_rate=16000)
+
+
+def _chunk_bounds(audio, sr=16000, chunk=CHUNK_SECONDS, search=3.0):
+    """Split into ~chunk-second pieces, cutting at the quietest nearby point so
+    words are not sliced mid-utterance.  Deterministic for the same audio."""
+    import numpy as np
+    n = len(audio)
+    dur = n / float(sr)
+    if dur <= chunk:
+        return [(0, n)]
+    bounds = [0]
+    t = chunk
+    step = int(sr * 0.2)
+    w = int(sr * 0.2)
+    while t < dur - 1.0:
+        lo = max(bounds[-1] + sr, int((t - search) * sr))
+        hi = min(n - sr, int((t + search) * sr))
+        if hi <= lo + step:
+            cut = int(t * sr)
+        else:
+            cs = list(range(lo, hi, step))
+            en = [float(np.abs(audio[c:c + w]).mean()) for c in cs]
+            cut = cs[int(np.argmin(en))]
+        cut = max(bounds[-1] + sr, min(cut, n - sr))
+        bounds.append(cut)
+        t = cut / float(sr) + chunk
+    bounds.append(n)
+    return [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
+
+
+def _parts_path(out):
+    return Path(str(out) + '.parts.json')
+
+
+def _load_parts(out, bounds):
+    try:
+        d = json.loads(_parts_path(out).read_text(encoding='utf-8'))
+        if d.get('bounds') == [list(b) for b in bounds]:
+            return {str(k): v for k, v in (d.get('chunks') or {}).items()}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_parts(out, bounds, chunks):
+    try:
+        p = _parts_path(out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix('.json.tmp')
+        tmp.write_text(json.dumps({'bounds': [list(b) for b in bounds], 'chunks': chunks}, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def _drop_parts(out):
+    try:
+        _parts_path(out).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def _run_whisper(job, cfg, ctx):
     model = ctx['model']
     device = ctx['device']
@@ -105,41 +176,61 @@ def _run_whisper(job, cfg, ctx):
     prompt = cfg.get('initial_prompt') or job.get('initial_prompt') or ''
     if prompt:
         kwargs['initial_prompt'] = prompt
-    audio = job['audio']
     t0 = time.time()
-    result = model.transcribe(audio, **kwargs)
+    # Chunked + checkpointed: each ~120s piece (cut at silence) is saved as soon
+    # as it finishes, so an interrupted run resumes from the last finished piece
+    # instead of re-transcribing the whole file from zero.
+    audio = _load_audio_array(job['audio'], 'whisper')
+    bounds = _chunk_bounds(audio)
+    chunks = _load_parts(job['out'], bounds)
+    detected = None
+    for i, (s, e) in enumerate(bounds):
+        if str(i) in chunks:
+            continue
+        res = model.transcribe(audio[s:e], **kwargs)
+        if detected is None:
+            detected = res.get('language')
+        off = s / 16000.0
+        segs = []
+        for sg in res.get('segments', []):
+            text = str(sg.get('text') or '').strip()
+            if not text:
+                continue
+            seg = {
+                'start': round(off + float(sg.get('start', 0.0)), 3),
+                'end': round(off + float(sg.get('end', 0.0)), 3),
+                'text': text,
+                'avg_logprob': sg.get('avg_logprob'),
+                'no_speech_prob': sg.get('no_speech_prob'),
+            }
+            words = []
+            for w in sg.get('words') or []:
+                try:
+                    words.append({'word': str(w.get('word') or ''), 'start': round(off + float(w.get('start', 0.0)), 3),
+                                  'end': round(off + float(w.get('end', 0.0)), 3),
+                                  'probability': w.get('probability')})
+                except Exception:
+                    pass
+            if words:
+                seg['words'] = words
+            segs.append(seg)
+        chunks[str(i)] = segs
+        _save_parts(job['out'], bounds, chunks)
     segments = []
     texts = []
-    for s in result.get('segments', []):
-        text = str(s.get('text') or '').strip()
-        if not text:
-            continue
-        seg = {
-            'start': round(float(s.get('start', 0.0)), 3),
-            'end': round(float(s.get('end', 0.0)), 3),
-            'text': text,
-            'avg_logprob': s.get('avg_logprob'),
-            'no_speech_prob': s.get('no_speech_prob'),
-        }
-        words = []
-        for w in s.get('words') or []:
-            try:
-                words.append({'word': str(w.get('word') or ''), 'start': round(float(w.get('start', 0.0)), 3),
-                              'end': round(float(w.get('end', 0.0)), 3),
-                              'probability': w.get('probability')})
-            except Exception:
-                pass
-        if words:
-            seg['words'] = words
-        segments.append(seg)
-        texts.append(text)
+    for i in range(len(bounds)):
+        for seg in chunks.get(str(i), []):
+            segments.append(seg)
+            texts.append(seg['text'])
+    _drop_parts(job['out'])
     return {
         'backend': 'whisper',
         'model': cfg.get('whisper_model_path') or 'large-v3',
-        'language': result.get('language') or lang,
+        'language': detected or lang,
         'text': ''.join(texts),
         'segments': segments,
         'elapsed': round(time.time() - t0, 1),
+        'chunks': len(bounds),
     }
 
 
@@ -234,29 +325,47 @@ def _run_faster_whisper(job, cfg, ctx):
     if prompt:
         kwargs['initial_prompt'] = prompt
     t0 = time.time()
-    seg_iter, info = model.transcribe(job['audio'], task=task, **kwargs)
-    rows = []
+    audio = _load_audio_array(job['audio'], 'faster_whisper')
+    bounds = _chunk_bounds(audio)
+    chunks = _load_parts(job['out'], bounds)
+    detected = None
+    for i, (s, e) in enumerate(bounds):
+        if str(i) in chunks:
+            continue
+        seg_iter, info = model.transcribe(audio[s:e], task=task, **kwargs)
+        if detected is None:
+            detected = str(getattr(info, 'language', '') or '')
+        off = s / 16000.0
+        rows = []
+        for sg in seg_iter:
+            text = str(getattr(sg, 'text', '') or '').strip()
+            if not text:
+                continue
+            try:
+                st = round(off + float(getattr(sg, 'start', 0.0)), 3)
+                en = round(off + float(getattr(sg, 'end', st)), 3)
+            except Exception:
+                continue
+            rows.append({'start': st, 'end': en, 'text': text})
+        chunks[str(i)] = rows
+        _save_parts(job['out'], bounds, chunks)
+    segments = []
     texts = []
-    for s in seg_iter:
-        text = str(getattr(s, 'text', '') or '').strip()
-        if not text:
-            continue
-        try:
-            st = round(float(getattr(s, 'start', 0.0)), 3)
-            en = round(float(getattr(s, 'end', st)), 3)
-        except Exception:
-            continue
-        rows.append({'start': st, 'end': en, 'text': text})
-        texts.append(text)
+    for i in range(len(bounds)):
+        for seg in chunks.get(str(i), []):
+            segments.append(seg)
+            texts.append(seg['text'])
+    _drop_parts(job['out'])
     return {
         'backend': 'faster_whisper',
         'model': str(cfg.get('fw_model_path') or ''),
-        'language': str(getattr(info, 'language', '') or lang),
+        'language': detected or lang,
         'text': ''.join(texts),
-        'segments': rows,
+        'segments': segments,
         'elapsed': round(time.time() - t0, 1),
         'task': task,
         'compute_type': ctx.get('compute_type'),
+        'chunks': len(bounds),
     }
 
 

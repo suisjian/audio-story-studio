@@ -54,6 +54,10 @@ def provider_problem(settings: dict[str, Any], provider: str, purpose: str = 'tr
     return f'未知的 LLM 提供方: {provider}'
 
 
+def model_name(settings: dict[str, Any], provider: str, purpose: str = 'translation') -> str:
+    return str(_profile(settings, provider, purpose)['model'])
+
+
 def _profile(settings: dict[str, Any], provider: str, purpose: str = 'translation') -> dict[str, Any]:
     provider = provider or 'deepseek'
     prefix = 'summary_' if purpose == 'summary' else ''
