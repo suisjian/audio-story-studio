@@ -254,11 +254,7 @@ def _scan_batch(bid: str) -> bool:
                  'codec': m.get('codec'), 'channels': m.get('channels')}
                 for m in grp['members']
             ],
-            'duplicate_links': [
-                {'rel': grp['members'][l['member']]['rel'], 'similarity': l.get('similarity'),
-                 'kind': l.get('kind')}
-                for l in grp.get('links', [])
-            ],
+            'duplicate_links': _dup_links(grp),
             'stages': {},
             'stats': {},
             'errors': [],
@@ -282,6 +278,19 @@ def _scan_batch(bid: str) -> bool:
 
 def _all_groups(batch: dict[str, Any]) -> list[dict[str, Any]]:
     return batch.get('groups') or []
+
+
+def _dup_links(grp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Map dedupe links to member rels, tolerating out-of-range/legacy indices."""
+    members = grp.get('members') or []
+    out: list[dict[str, Any]] = []
+    for l in grp.get('links') or []:
+        mi = l.get('member')
+        if not isinstance(mi, int) or not (0 <= mi < len(members)):
+            continue
+        out.append({'rel': members[mi].get('rel'), 'similarity': l.get('similarity'),
+                    'kind': l.get('kind')})
+    return out
 
 
 def _mark_group_failed(g: dict[str, Any], message: str) -> None:

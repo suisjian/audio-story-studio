@@ -309,7 +309,7 @@ def build_groups(items: list[dict[str, Any]], ffmpeg: str,
         rep = max(members, key=quality_key)
         rep_idx = idxs[members.index(rep)]
         links: list[dict[str, Any]] = []
-        for i in idxs:
+        for pos, i in enumerate(idxs):
             if i == rep_idx:
                 continue
             sim = None
@@ -322,10 +322,12 @@ def build_groups(items: list[dict[str, Any]], ffmpeg: str,
                 for (a, b), v in pair_best.items():
                     if a in idxs and b in idxs and {a, b}.__contains__(i):
                         sim = max(sim or 0.0, round(v, 3))
+            # 'member' is the index WITHIN this group's members list (members is
+            # built in idxs order), not the global items index.
             if items[i].get('sha256') == rep.get('sha256'):
-                links.append({'member': i, 'similarity': 1.0, 'kind': 'exact'})
+                links.append({'member': pos, 'similarity': 1.0, 'kind': 'exact'})
             else:
-                links.append({'member': i, 'similarity': sim, 'kind': 'fingerprint'})
+                links.append({'member': pos, 'similarity': sim, 'kind': 'fingerprint'})
         groups.append({'representative': rep, 'members': members, 'links': links})
     groups.sort(key=lambda g: g['representative']['rel'].lower())
     return groups

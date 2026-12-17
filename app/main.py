@@ -625,6 +625,25 @@ def process_batch(bid: str):
     return {'ok': True}
 
 
+@app.post('/api/batches/{bid}/rescan')
+def rescan_batch(bid: str):
+    """Re-run scanning for a batch whose scan failed / was interrupted."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '正在运行，不能重新扫描')
+    if b.get('kind') not in ('path', 'files', 'upload'):
+        raise HTTPException(400, '该批次类型不支持重新扫描')
+    b['status'] = 'queued_scan'
+    b['error'] = None
+    b['notice'] = None
+    store.save(b)
+    if not pipeline.submit_scan(b['id'], auto_process=False):
+        raise HTTPException(409, '正在排队')
+    return {'ok': True}
+
+
 @app.post('/api/batches/{bid}/cancel')
 def cancel_batch(bid: str):
     """Stop a running batch: kills the current ASR worker at its next poll."""

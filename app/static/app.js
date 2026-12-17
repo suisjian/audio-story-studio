@@ -267,6 +267,8 @@
     else btn.textContent = '继续处理';
     var stopBtn = byId('btnStop');
     if (stopBtn) { stopBtn.hidden = !running; stopBtn.disabled = !running; }
+    var rescanBtn = byId('btnRescan');
+    if (rescanBtn) { rescanBtn.hidden = running || !(b.status === 'failed' && (!b.groups || !b.groups.length)); }
     byId('groupCount').textContent = '(' + ((b.groups || []).length) + ')';
     fillBatchOptions(b, running);
     renderBatchApplyButtons(b);
@@ -1615,6 +1617,14 @@
         await loadBatches(); await refreshCurrent();
         toast(repair ? '正在重新生成校对结果（不再误报冲突）…' : '继续处理已开始');
       } catch (e) { toast('无法继续处理：' + e.message); byId('btnProcess').disabled = false; }
+    });
+    byId('btnRescan').addEventListener('click', async function () {
+      if (!state.currentId) return;
+      try {
+        await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/rescan', {});
+        toast('已重新扫描…');
+        await loadBatches(); await refreshCurrent();
+      } catch (e) { toast('重新扫描失败：' + e.message); }
     });
     byId('btnClearTransCache').addEventListener('click', async function () {
       if (!confirm('清除翻译缓存后，下次翻译将全部重新调用 API。确定？')) return;
