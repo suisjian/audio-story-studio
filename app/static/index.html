@@ -318,6 +318,29 @@
           <div class="form-line"><button class="btn ghost small" id="btnClearSummaryLocalKey" type="button">清除总结本地 API Key</button><span class="muted small">与翻译区域的本地小模型配置互不影响。</span></div>
         </details>
       </div>
+
+      <div class="form-section">
+        <h3>④ 监控文件夹 · 自动处理</h3>
+        <div class="check-row">
+          <label><input type="checkbox" id="setWatchEnabled"> 启用监控：发现新音频自动建批次处理</label>
+        </div>
+        <label class="field"><span>监控文件夹</span>
+          <div class="model-folder-row">
+            <input id="setWatchDir" type="text" placeholder="例如 I:\音频\待处理" style="flex:1 1 320px">
+            <button class="btn small ghost" id="btnPickWatchDir" type="button">浏览…</button>
+          </div>
+        </label>
+        <div class="two-col">
+          <label class="field"><span>扫描间隔（秒）</span><input id="setWatchInterval" type="number" min="2" step="1"></label>
+          <label class="field"><span>文件稳定等待（秒，防止拷到一半就被读）</span><input id="setWatchStable" type="number" min="0" step="1"></label>
+        </div>
+        <div class="check-row">
+          <label><input type="checkbox" id="setWatchAutoProcess"> 扫描后自动开始处理</label>
+          <label><input type="checkbox" id="setWatchRecursive"> 包含子文件夹</label>
+        </div>
+        <div class="muted small" id="watchStatusHint"></div>
+        <p class="muted small">启用后后台每隔几秒检查该文件夹；新出现且已拷贝完成的音频会自动组成一个批次（是否立即跑由“扫描后自动开始处理”决定）。同一文件只会被收一次，记录在 data/watch_state.json；监控不会碰软件自己的 data 目录。</p>
+      </div>
     </div>
     <div class="modal-foot">
       <span id="settingsStatus" class="muted small"></span>

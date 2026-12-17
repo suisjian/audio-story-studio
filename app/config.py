@@ -82,6 +82,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'local_llm_temperature': 0.2,
     'ffmpeg_path': '',
     'ffprobe_path': '',
+    # Watch-folder auto ingest (see app/watcher.py).
+    'watch_enabled': False,
+    'watch_dir': '',
+    'watch_auto_process': True,
+    'watch_recursive': True,
+    'watch_interval_seconds': 10,
+    'watch_stable_seconds': 5,
     'max_upload_mb': 4096,
 }
 

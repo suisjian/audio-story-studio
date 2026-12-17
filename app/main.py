@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import asr_models, config, dedupe, pipeline, vram
+from . import asr_models, config, dedupe, pipeline, vram, watcher
 from .consensus import apply_engine_to_conflicts, public_conflicts, resolve_unit, write_consensus_files
 from .subtitle_export import export_group_subtitles
 from .store import atomic_write_json, store
@@ -26,6 +26,10 @@ try:
     # A previous app process may have been closed while a batch was running.
     # Mark those stale 'processing' batches as resumable before serving the UI.
     pipeline.recover_interrupted()
+except Exception:
+    pass
+try:
+    watcher.apply(config.load_settings())
 except Exception:
     pass
 
@@ -69,6 +73,7 @@ def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     out['asr_preflight'] = vram.preflight(s)
     out['chickenrice_models'] = [{'id': m['id'], 'label': m.get('label') or m['id'], 'path': m.get('path')}
                                   for m in asr_models.chickenrice_models(s)]
+    out['watch'] = watcher.status()
     return out
 
 
@@ -149,6 +154,10 @@ def put_settings(payload: dict[str, Any] = Body(...)):
     for k, v in norm.items():
         s[k] = v
     config.save_settings(s)
+    try:
+        watcher.apply(s)
+    except Exception:
+        pass
     return _settings_payload(s)
 
 
@@ -800,6 +809,11 @@ def export_group_subtitles_to_audio(bid: str, gid: str):
     store.log(bid, f'{gid}: 字幕已保存到音频文件夹（{len(rec["files"])} 个文件）')
     store.save(b)
     return {'ok': True, 'exported_subtitles': rec}
+
+
+@app.get('/api/watch/status')
+def watch_status():
+    return watcher.status()
 
 
 @app.get('/api/health')
