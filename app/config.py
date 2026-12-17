@@ -60,7 +60,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Workflow options (defaults for new batches; each batch snapshots its own copy).
     'asr_count': 2,                 # 1 or 2
     'asr_compare': True,            # only meaningful when asr_count == 2
-    'translation_provider': 'deepseek',  # deepseek | custom | local | chickenrice | none
+    'translation_provider': 'deepseek',  # deepseek | custom | local | none (ChickenRice direct is no longer a translation option)
     'do_summary': True,
     'summary_provider': 'deepseek',  # independent summary API: deepseek | custom | local
     # Independent summary API config (NOT shared with translation's API keys).
@@ -199,6 +199,10 @@ def _migrate_summary_settings(data: dict[str, Any], raw: dict[str, Any]) -> None
         data['summary_local_llm_temperature'] = data.get('local_llm_temperature', data['summary_local_llm_temperature'])
     if data.get('summary_provider') not in ('deepseek', 'custom', 'local'):
         data['summary_provider'] = 'deepseek'
+    # ChickenRice v2 was removed from the translation-method options; legacy
+    # saved values fall back to the normal DeepSeek text-translation config.
+    if data.get('translation_provider') not in ('deepseek', 'custom', 'local', 'none'):
+        data['translation_provider'] = 'deepseek'
 
 
 def load_settings() -> dict[str, Any]:
@@ -297,8 +301,8 @@ def normalize_batch_options(opts: dict[str, Any] | None) -> dict[str, Any]:
         count = 2
     compare = _as_bool(o.get('asr_compare', True), True) and count == 2
     tp = str(o.get('translation_provider') or 'deepseek')
-    if tp not in ('deepseek', 'custom', 'local', 'chickenrice', 'none'):
-        tp = 'deepseek'
+    if tp not in ('deepseek', 'custom', 'local', 'none'):
+        tp = 'deepseek'  # legacy 'chickenrice' / invalid values fall back to DeepSeek text translation
     # Summary API is independent of translation; legacy 'inherit' maps to the
     # summary's own DeepSeek config (deepseek).
     sp = str(o.get('summary_provider') or 'deepseek')

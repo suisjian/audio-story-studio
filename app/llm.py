@@ -15,7 +15,6 @@ PROVIDER_LABELS = {
     'deepseek': 'DeepSeek API',
     'custom': '第三方中转 API',
     'local': '本地小模型（OpenAI 兼容）',
-    'chickenrice': '海南鸡 v2 本地直译',
 }
 
 
@@ -51,16 +50,6 @@ def provider_problem(settings: dict[str, Any], provider: str, purpose: str = 'tr
             return f'未配置{whose}第三方中转 API 的 Base URL（OpenAI 兼容，如 https://your-relay.example/v1）'
         if not str(settings.get(prefix + 'custom_llm_model') or '').strip():
             return f'未配置{whose}第三方中转 API 的模型名'
-        return None
-    if provider == 'chickenrice':
-        if summary:
-            return '总结不支持海南鸡 v2 本地直译，请在“③ 总结”里选择 DeepSeek API / 第三方中转 API / 本地小模型'
-        try:
-            from . import asr_models
-            if asr_models.chickenrice_model(settings) is None:
-                return '未找到海南鸡 v2 本地直译模型（models\\whisper-large-v2-translate-zh-v0.2-st-ct2）'
-        except Exception as e:
-            return f'海南鸡 v2 模型检测失败: {e}'
         return None
     return f'未知的 LLM 提供方: {provider}'
 

@@ -626,19 +626,13 @@ def _process_batch(bid: str) -> None:
             try:
                 _set_progress(batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}：{g["representative"]["rel"]}')
                 cues = parse_srt(orig_srt.read_text(encoding='utf-8'))
-                if trans_provider == 'chickenrice':
-                    _audio = gd / 'prepared.wav'
-                    if not _audio.exists():
-                        _audio = Path(g['representative'].get('path') or '')
-                    translated = chickenrice_translate.translate_cues(
-                        cues, settings, str(_audio),
-                        progress=lambda a, b, gi=gi: _set_progress(
-                            batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（海南鸡 v2 直译）'),
-                        log=lambda m, gi=gi: store.log(bid, f'{g["id"]} {m}'))
-                else:
-                    translated = translate_cues(cues, settings, provider=trans_provider,
-                                                progress=lambda a, b, gi=gi: _set_progress(
-                                                    batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
+                # Text translation only. ChickenRice v2 direct translation is no
+                # longer a translation-method option; it is used ONLY as the
+                # proofreading comparison candidate in Stage 4c (and as an ASR
+                # verification engine, without generating conflicts).
+                translated = translate_cues(cues, settings, provider=trans_provider,
+                                            progress=lambda a, b, gi=gi: _set_progress(
+                                                batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
                 qa = save_translation_outputs(gd, cues, translated)
                 g.setdefault('stages', {})['translate'] = 'done'
                 g.setdefault('stats', {})['translation'] = {'total': qa.get('total'), 'flagged': qa.get('flagged'),
@@ -663,7 +657,7 @@ def _process_batch(bid: str) -> None:
                 return True
         return False
 
-    if compare and trans_provider not in ('none', 'chickenrice'):
+    if compare and trans_provider != 'none':
         for gi, g in enumerate(groups, 1):
             if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
                 continue

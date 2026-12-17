@@ -1,4 +1,8 @@
-"""海南鸡 v2 (ChickenRice) local ja->zh direct translation provider.
+"""海南鸡 v2 (ChickenRice) local ja->zh direct translation model.
+
+Used as the independent comparison candidate for the "字幕校对" cards (and by
+ASR verification when selected as a secondary ASR engine).  It is no longer a
+"翻译方式" (translation_provider) option.
 
 The CT2 Whisper-style translation model works on audio (task=translate) and
 returns Chinese segments with timestamps.  We run it with faster-whisper in a

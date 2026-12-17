@@ -46,11 +46,13 @@ class OptionTests(unittest.TestCase):
         s.update({'asr_device': 'auto'})
         self.assertEqual(worker_config('qwen3', s)['qwen_device'], 'auto')
         self.assertEqual(worker_config('whisper', s)['whisper_device'], 'auto')
-        s.update({'translation_provider': 'chickenrice', 'summary_provider': 'custom'})
+        s.update({'translation_provider': 'local', 'summary_provider': 'custom'})
         o = normalize_batch_options(s)
-        self.assertEqual(o['translation_provider'], 'chickenrice')
+        self.assertEqual(o['translation_provider'], 'local')
         self.assertEqual(o['summary_provider'], 'custom')
         self.assertEqual(normalize_batch_options({'translation_provider': 'weird'})['translation_provider'], 'deepseek')
+        # ChickenRice was removed from translation options; legacy saved value falls back to DeepSeek text translation.
+        self.assertEqual(normalize_batch_options({'translation_provider': 'chickenrice'})['translation_provider'], 'deepseek')
 
     def test_provider_problem(self):
         s = dict(DEFAULT_SETTINGS)
@@ -65,10 +67,9 @@ class OptionTests(unittest.TestCase):
         s['custom_llm_base_url'] = 'https://relay.example/v1'
         s['custom_llm_model'] = 'relay-model'
         self.assertIsNone(provider_problem(s, 'custom'))
-        with patch('app.asr_models.chickenrice_model', return_value=None):
-            self.assertIsNotNone(provider_problem(s, 'chickenrice'))
-        with patch('app.asr_models.chickenrice_model', return_value={'id': 'fw__x'}):
-            self.assertIsNone(provider_problem(s, 'chickenrice'))
+        # ChickenRice is no longer a text-translation / summary LLM provider.
+        self.assertIsNotNone(provider_problem(s, 'chickenrice'))
+        self.assertIsNotNone(provider_problem(s, 'chickenrice', purpose='summary'))
 
     def test_provider_problem_summary_is_independent(self):
         s = dict(DEFAULT_SETTINGS)

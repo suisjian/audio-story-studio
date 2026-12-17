@@ -50,5 +50,20 @@ class SummaryConfigTests(unittest.TestCase):
         self.assertEqual(p['deepseek_api_key_hint'], '***1234')
 
 
+    def test_legacy_chickenrice_translation_provider_falls_back_to_deepseek(self):
+        raw = {'translation_provider': 'chickenrice', 'summary_provider': 'inherit'}
+        data = dict(config.DEFAULT_SETTINGS)
+        data.update(raw)
+        config._migrate_summary_settings(data, raw)
+        self.assertEqual(data['translation_provider'], 'deepseek')
+        self.assertEqual(data['summary_provider'], 'deepseek')
+        # A current explicit text-translation provider is preserved.
+        raw2 = {'translation_provider': 'custom', 'summary_provider': 'local'}
+        data2 = dict(config.DEFAULT_SETTINGS)
+        data2.update(raw2)
+        config._migrate_summary_settings(data2, raw2)
+        self.assertEqual(data2['translation_provider'], 'custom')
+
+
 if __name__ == '__main__':
     unittest.main()

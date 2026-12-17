@@ -248,7 +248,7 @@ def label_for(engine: str, settings: dict[str, Any] | None = None) -> str:
 
 
 def chickenrice_models(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Direct ja->zh CTranslate2 models usable by the ChickenRice translation provider."""
+    """Direct ja->zh CTranslate2 models usable as proofreading comparison candidates (and ASR verification)."""
     return [m for m in discover_models(settings)
             if m.get('backend') == 'faster_whisper' and m.get('translate_capable')]
 

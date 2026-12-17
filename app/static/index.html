@@ -101,7 +101,6 @@
             <option value="deepseek">API · DeepSeek 官方/中转</option>
             <option value="custom">第三方中转 API</option>
             <option value="local">本地小模型</option>
-            <option value="chickenrice">海南鸡 v2 本地直译</option>
             <option value="none">不翻译</option>
           </select>
         </label>
@@ -236,14 +235,13 @@
             <option value="deepseek">API 翻译 · DeepSeek 官方 / 第三方中转（OpenAI 兼容）</option>
             <option value="custom">第三方中转 API（独立配置 Base URL / Key / 模型）</option>
             <option value="local">本地小模型（OpenAI 兼容，Ollama / LM Studio 等）</option>
-            <option value="chickenrice">海南鸡 v2 · 本地音声直译（CT2，日→中，输出中文）</option>
             <option value="none">不翻译</option>
           </select>
         </label>
         <div class="check-row">
           <label><input type="checkbox" id="setChickenriceCompare"> 字幕校对：翻译后再跑海南鸡 v2 直译，做“翻译字幕 vs 海南鸡直译”逐句对照</label>
         </div>
-        <p class="muted small">开启后，文本翻译（deepseek / custom / local）完成后会额外用海南鸡 v2 直译一遍并生成“字幕校对”三栏对照（原文字幕 / 翻译字幕 / 海南鸡 v2 直译）。海南鸡 v2 只输出中文，不生成原文；没有海南鸡 v2 模型或翻译方式为 chickenrice 时自动跳过。</p>
+        <p class="muted small">开启后，文本翻译（deepseek / custom / local）完成后会额外用海南鸡 v2 直译一遍并生成“字幕校对”卡片：左侧是 ASR 原文 + 文本翻译，右侧是海南鸡 v2 直译（此模型不生成原文，只输出中文直译）。没有海南鸡 v2 模型时自动跳过。</p>
         <details class="advanced" id="transApiDetails">
           <summary>API 翻译设置（DeepSeek 官方 / 可改 Base URL 用中转站）</summary>
           <label class="field"><span>API Key <small id="keyHint"></small></span><input id="setApiKey" type="password" placeholder="留空则保持现有 Key" autocomplete="off"></label>
@@ -273,9 +271,9 @@
           <p class="muted small">本地小模型走 OpenAI 兼容的 /chat/completions 接口，例如 Ollama 的 http://127.0.0.1:11434/v1 或 LM Studio 的 http://127.0.0.1:1234/v1。模型需要先在对应工具里下载好。</p>
         </details>
         <details class="advanced" id="transChickenriceDetails">
-          <summary>海南鸡 v2 本地音声直译（不经过文本 LLM，直接由音频出中文）</summary>
-          <label class="field"><span>本地直译模型</span><select id="setChickenriceModel"><option value="">自动（第一个已发现的海南鸡 v2 模型）</option></select></label>
-          <p class="muted small" id="chickenriceHint">海南鸡 v2 只看音频输出中文，不走 LLM，不生成原文；共识冲突候选的中文对照会被跳过。请在“翻译方式”里选“海南鸡 v2 · 本地音声直译”后使用；或开启上面的“字幕校对”做翻译层对照。</p>
+          <summary>海南鸡 v2 直译模型（仅用于“字幕校对”对照 / ASR 校验，不再作为翻译方式）</summary>
+          <label class="field"><span>本地直译模型（字幕校对用）</span><select id="setChickenriceModel"><option value="">自动（第一个已发现的海南鸡 v2 模型）</option></select></label>
+          <p class="muted small" id="chickenriceHint">海南鸡 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除。开启上面的“字幕校对”后，它会作为对照候选显示在校对卡片右侧；也可以把它放在“校验 ASR”里（会作为 ASR2 原始字幕导出）。</p>
         </details>
       </div>
 

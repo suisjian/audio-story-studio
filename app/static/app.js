@@ -1095,14 +1095,14 @@
     var hint = byId('chickenriceHint');
     if (hint) {
       hint.textContent = (ms.length ? '已发现海南鸡 v2 本地直译模型：' + ms.map(function (m) { return m.label || m.id; }).join('、') + '。' : '未发现海南鸡 v2 模型（需要 models\\whisper-large-v2-translate-zh-v0.2-st-ct2，含 config.json 和 model.bin）。')
-        + ' 它直接由音频输出中文，不走文本 LLM；共识冲突候选的中文对照会被跳过。请在“翻译方式”里选“海南鸡 v2 · 本地音声直译”后使用。';
+        + ' 海南鸡 v2 只从音频直接输出中文、不生成原文，已从“翻译方式”下拉中移除；它只用于“字幕校对”对照（或作为校验 ASR，导出 ASR2 原始字幕）。';
     }
   }
 
   function syncProviderDetails() {
     var tp = byId('setTranslationProvider').value;
     var sp = byId('setSummaryProvider').value;
-    var ids = {deepseek: 'transApiDetails', custom: 'transCustomDetails', local: 'transLocalDetails', chickenrice: 'transChickenriceDetails'};
+    var ids = {deepseek: 'transApiDetails', custom: 'transCustomDetails', local: 'transLocalDetails'};
     Object.keys(ids).forEach(function (k) {
       var el = byId(ids[k]);
       if (el) el.open = (tp === k);
