@@ -1645,6 +1645,17 @@
         toast('翻译缓存已清除');
       } catch (e) { toast('清除失败：' + e.message); }
     });
+    byId('btnSweepStorage').addEventListener('click', async function () {
+      var b = byId('btnSweepStorage');
+      b.disabled = true;
+      try {
+        var rr = await jsonPost('/api/maintenance/sweep', {});
+        var msg = '已清理 ' + (rr.files || 0) + ' 个临时文件，释放 ' + (rr.freed_mb || 0) + ' MB';
+        var h = byId('sweepHint'); if (h) h.textContent = msg;
+        toast(msg);
+      } catch (e) { toast('清理失败：' + e.message); }
+      b.disabled = false;
+    });
     byId('btnStop').addEventListener('click', async function () {
       if (!state.currentId) return;
       try {

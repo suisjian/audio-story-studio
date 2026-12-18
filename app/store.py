@@ -94,12 +94,27 @@ class Store:
             shutil.rmtree(up, ignore_errors=True)
         return True
 
+    # run.log is append-only during processing (tqdm lines can be frequent).
+    # Rotate in place so a long-lived batch log cannot grow without bound.
+    LOG_MAX_BYTES = 512 * 1024
+    LOG_KEEP_BYTES = 256 * 1024
+
     def log(self, bid: str, message: str) -> None:
         try:
             d = self.batch_dir(bid)
             d.mkdir(parents=True, exist_ok=True)
             with self.lock:
-                with (d / 'run.log').open('a', encoding='utf-8') as f:
+                p = d / 'run.log'
+                try:
+                    if p.exists() and p.stat().st_size > self.LOG_MAX_BYTES:
+                        data = p.read_bytes()[-self.LOG_KEEP_BYTES:]
+                        cut = data.find(b'\n')
+                        if cut >= 0:
+                            data = data[cut + 1:]
+                        p.write_bytes(b'[log rotated]\n' + data)
+                except Exception:
+                    pass
+                with p.open('a', encoding='utf-8') as f:
                     f.write(f"[{time.strftime('%H:%M:%S')}] {message}\n")
         except Exception:
             pass

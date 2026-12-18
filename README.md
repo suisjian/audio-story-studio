@@ -102,8 +102,14 @@
 - **「翻译方式」已移除海南鸡饭 v2 选项**：翻译方式现在只可选 `deepseek / custom / local / none`；旧 settings/批次里的 `translation_provider='chickenrice'` 自动回退为 `deepseek`（文本翻译）。海南鸡饭 v2 只保留两个用途：① 校验 ASR（ASR2，原始输出仅留内部用于校对，不参与原文级冲突、不导出）；② “字幕校对”的对照候选（`chickenrice_compare` 默认开，模型由 `chickenrice_model_id` 选定；若校验 ASR 已是海南鸡饭则直接复用其输出）。`chickenrice_translate.py` 的 `translate_cues` 仍用于校对候选生成。另有 `custom` 第三方中转 API（`custom_llm_base_url / custom_llm_model / custom_llm_api_key / custom_llm_temperature`）和独立 `chickenrice_model_id`。
 - **总结 API 完全独立配置**：`summary_provider` 可选 deepseek / custom / local，分别读取 `summary_deepseek_*`、`summary_custom_llm_*`、`summary_local_llm_*`，不再复用翻译区域的任何 Base URL / API Key / 模型。设置 → ③ 总结里有三组独立表单（DeepSeek 官方 / 第三方中转 / 本地小模型）和独立的清除 Key 按钮。旧的 `summary_provider='inherit'` 自动迁移为 `deepseek`；旧设置文件第一次加载时会把翻译的 API 配置复制一份作为总结的初始值，之后各改各的互不影响。总结阶段调用 `chat(..., purpose='summary')`，缺失所需总结 Key 时提示到“设置 → ③ 总结”配置。
 - **拖入音频后不再自动开始**：拖入/选文件夹/上传扫描完成后批次进入 ready，按钮显示“开始处理”；可先在“本批次流程选项”里选 ASR 次数/对比/翻译方式/总结，再点“开始处理”或“应用并继续处理”。API 的 `auto_process` 默认改为 false。如当前批次刚扫描未开始，保存设置后新的全局流程选项也会同步到它。
-- **翻译按句缓存 / 断点续翻**：`app/translation_cache.py` 以 (provider, model, 术语表, 原文句) 的 SHA-256 为键把译文存到 `data/translation_cache.json`。`translate_cues` 每批先查缓存，命中的句子直接复用、**只有未缓存的句子才调用 API**；中断后重跑时已翻过的句子免费复用，实现续翻。设置 → ② 翻译显示缓存句数并提供「清除翻译缓存」（`POST /api/translation-cache/clear`）以便全部重翻。
+- **翻译按句缓存 / 断点续翻**：`app/translation_cache.py` 以 (provider, model, 术语表, 原文句) 的 SHA-256 为键把译文存到 `data/translation_cache.json`。`translate_cues` 每批先查缓存，命中的句子直接复用、**只有未缓存的句子才调用 API**；中断后重跑时已翻过的句子免费复用，实现续翻。设置 → ② 翻译显示缓存句数并提供「清除翻译缓存」（`POST /api/translation-cache/clear`）以便全部重翻。缓存上限 2 万句（`MAX_ENTRIES`，超出按插入顺序淘汰最旧条目），不会无限增长。
 - **扫描失败可重试**：扫描阶段崩溃/中断的批次（无 groups）在批次头部显示「重新扫描」按钮（`POST /api/batches/{id}/rescan`），无需重新拖入。
+- **日常存储维护（app/maintenance.py）**：
+  - 每个组完成并导出字幕后自动删除 `prepared.wav` 与残留 `*.parts.json`（重跑时按需重新准备，不会影响冲突试听/结果文件）；
+  - `run.log` 超过 512KB 自动原地轮转保留尾部 256KB；
+  - 启动时与设置 → **④ 存储维护 → 「清理临时文件」**（`POST /api/maintenance/sweep`）会清理：已完成组的 prepared.wav、过期分块检查点、孤儿 `data/uploads/<已删除批次>`、`*.tmp` 残留和超大日志；**不删除字幕/译文/总结/共识/ASR 结果，跳过正在运行的批次**；
+  - 实测对旧批次清理释放 421.5MB（482MB → 约 66MB），其余为必须保留的结果 JSON/SRT；
+  - ASR 运行时中未被三个本地后端使用的 GUI/TTS 包（gradio、gradio_client、wandb、PySide6/shiboken6、speech_recognition、perth、diffusers、piper 等）已移除，`asr_runtime` 7.81GB → 7.32GB；Whisper turbo、Whisper CT2 直译、Qwen3-ASR 三个后端均已实测可运行（Qwen 需要保留 nagisa）。
 - **识别分块 + 断点续跑**：`asr_worker` 把长音频按 ~120s 切块（切点选在附近最安静处，避免切断词语），每块识别完立即写入 `<asr结果>.parts.json` 检查点；中断后重跑只补未完成的块，不再从 0 重识别整文件。Whisper 与 faster-whisper 均支持；Qwen3 仍整文件识别。块边界由音频确定性计算，音频变化时检查点自动作废。
 - **中断恢复 + 手动停止 + 卡死看门狗 + ASR 实时进度**：
   - 启动时 `pipeline.recover_interrupted()` 会把仍停在 `processing/queued/scanning/queued_scan/uploading` 的旧状态批次标为 `partial`，提示“上次处理被中断…点击继续处理”，按钮可点；已完成阶段保留，中断时尚未写出结果文件的阶段会重跑（扫描阶段中断也不再永久卡住）。
@@ -305,7 +311,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| prepared.wav | 预处理后的 16k 单声道输入（可删，重跑会重建） |
+| prepared.wav | 预处理后的 16k 单声道输入；组完成后自动删除（重跑会重建） |
 | prep.json | 声道分析 + 准备方案 + 代表文件信息 |
 | asr_qwen3.json | Qwen3-ASR 原始结果（text + 对齐 items） |
 | asr_whisper.json | Whisper 原始结果（segments + words） |
@@ -448,7 +454,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ~~~
 
-65 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录（中文在音频旁、原文/双语集中到「字幕存档」、不导出 ASR1/ASR2）、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言、打开/自动创建 models 文件夹并启动资源管理器（mock os.startfile）的回归测试、直译型 CT2 模型（不输出原文）与普通 ASR/转录型 CT2 的区分（is_translate_only）、移除海南鸡饭 v2 翻译方式后旧 translation_provider=chickenrice / summary_provider=inherit 的迁移回退、启动时 stale processing/queued/scanning/queued_scan/uploading 批次恢复为 partial（保留已完成阶段、跳过仍在运行的批次）、request_cancel 仅在批次运行时生效且置位取消事件、翻译缓存键/存取/清除与 translate_cues 只翻未缓存句（续翻零调用）、音频分块在静音处切点/覆盖完整/检查点存取与作废、去重 link 的 member 为组内局部索引（修复跨组全局索引越界 IndexError）与 _dup_links 越界容错、显存实测校准存取/估算优先实测/CT2 精度折算/auto 取任意实测精度、对已 ended 批次点“继续处理”时清除 manual_ended 以恢复正常完成状态。
+70 个单元测试：SRT 往返、共识（一致/冲突/裁决）、摘要 cue 校验、md 渲染、选项归一化与 provider 配置检查、冲突候选翻译（mock）、本地 OpenAI 兼容 provider 的 response_format 回退、声道分析 different/same 分支（回归：修复 stereo advice 的 tuple unpack）、Qwen worker 的 qwen_device/qwen_batch_size 配置、Qwen3/Whisper Word 文档导出、冲突审阅自动通过策略与截断 JSON 回收、冲突试听窗口覆盖 Whisper 时段回归、一键应用引擎冲突、字幕写回音频目录（中文在音频旁、原文/双语集中到「字幕存档」、不导出 ASR1/ASR2）、自定义 ASR 模型发现（Whisper .pt / Qwen3-ASR 目录、排除 ForcedAligner）、custom engine 的 consensus backend 分发、worker_config 自定义模型路径和 VRAM 估算、自定义档位阈值/覆盖/按不同 GPU 容量自动告警、相对路径设置的可移植性（存相对路径、载入解析回软件目录）、GBK 控制台输出日文路径不抛异常、CT2/faster-whisper 模型自动发现与 worker 配置、ChickenRice 直译片段按时间比例对齐 cue、custom/chickenrice provider 检查与 asr_device 自动档、ForcedAligner 从模型文件夹自动配套识别、翻译层对比（低相似度标记/空文本处理）、总结独立 API 配置的迁移/掩码/provider 检查、总结与翻译使用各自不同 model 和 Bearer Key 的路由隔离验证、openai-whisper .pt / CT2 显存估算按实测峰值校准的回归断言、打开/自动创建 models 文件夹并启动资源管理器（mock os.startfile）的回归测试、直译型 CT2 模型（不输出原文）与普通 ASR/转录型 CT2 的区分（is_translate_only）、移除海南鸡饭 v2 翻译方式后旧 translation_provider=chickenrice / summary_provider=inherit 的迁移回退、启动时 stale processing/queued/scanning/queued_scan/uploading 批次恢复为 partial（保留已完成阶段、跳过仍在运行的批次）、request_cancel 仅在批次运行时生效且置位取消事件、翻译缓存键/存取/清除与 translate_cues 只翻未缓存句（续翻零调用）、音频分块在静音处切点/覆盖完整/检查点存取与作废、去重 link 的 member 为组内局部索引（修复跨组全局索引越界 IndexError）与 _dup_links 越界容错、显存实测校准存取/估算优先实测/CT2 精度折算/auto 取任意实测精度、对已 ended 批次点“继续处理”时清除 manual_ended 以恢复正常完成状态、run.log 超限轮转、翻译缓存上限淘汰、维护清理（只删可再生临时文件、保留结果、跳过运行中批次、清孤儿上传）、完成组清理 prepared.wav 与分块检查点。
 
 已在本机做过端到端验证（data/test_input）：
 

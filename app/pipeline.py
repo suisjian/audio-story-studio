@@ -484,7 +484,20 @@ def _process_batch(bid: str) -> None:
             store.save(batch)
 
     # -------- Stage 1: prepare audio / stereo analysis --------
-    todo = [g for g in groups if g.get('status') != 'done' and 'prep' not in g.get('stages', {})]
+    # prepared.wav is deleted once a group finishes (it is the biggest per-group
+    # artifact).  If a finished group is re-processed later (options changed /
+    # legacy repair), regenerate it whenever an ASR engine still needs to run.
+    def _needs_prep(g: dict[str, Any]) -> bool:
+        if g.get('status') == 'done':
+            return False
+        st = g.get('stages', {})
+        if 'prep' not in st:
+            return True
+        if (store.group_dir(bid, g['id']) / 'prepared.wav').exists():
+            return False
+        return any(st.get(f'asr:{e}') != 'done' for e in engines)
+
+    todo = [g for g in groups if _needs_prep(g)]
     for i, g in enumerate(todo, 1):
         if _stop_if_cancelled():
             return
@@ -1023,15 +1036,25 @@ def _finalize_batch_counts(batch: dict[str, Any]) -> None:
     elif failed:
         batch['status'] = 'partial'
 
-    # Copy final subtitles next to the source audio whenever a group is finished.
+    # Copy final subtitles next to the source audio whenever a group is finished,
+    # then drop the group's big temporary audio (prepared.wav) and any leftover
+    # chunk checkpoints.  They are regenerated automatically if the group is
+    # ever re-processed; conflict playback uses the ORIGINAL audio, not this wav.
     for g in groups:
         if g.get('status') != 'done':
             continue
+        gd = store.group_dir(batch['id'], g['id'])
         try:
-            rec = export_group_subtitles(store.group_dir(batch['id'], g['id']), batch, g)
+            rec = export_group_subtitles(gd, batch, g)
             if rec.get('files'):
                 store.log(batch['id'], f'{g["id"]}: 字幕已保存到音频文件夹（{len(rec["files"])} 个文件）')
             elif rec.get('errors'):
                 store.log(batch['id'], f'{g["id"]}: 保存到音频文件夹失败: {rec["errors"][0]}')
         except Exception as e:
             store.log(batch['id'], f'{g["id"]}: 保存到音频文件夹失败: {e}')
+        try:
+            (gd / 'prepared.wav').unlink(missing_ok=True)
+            for p in gd.glob('*.parts.json'):
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass

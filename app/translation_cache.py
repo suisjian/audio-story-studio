@@ -41,12 +41,21 @@ def get_many(keys: list[str]) -> dict[str, str]:
         return {k: c[k] for k in keys if k in c and c[k]}
 
 
+# Cap the cache so years of use cannot grow it without bound.  Eviction is
+# FIFO by insertion order (oldest sentences go first); 20k sentences is far
+# more than any realistic re-run working set.
+MAX_ENTRIES = 20000
+
+
 def put_many(items: dict[str, str]) -> None:
     if not items:
         return
     with _lock:
         c = _load()
         c.update(items)
+        if len(c) > MAX_ENTRIES:
+            for k in list(c.keys())[:len(c) - MAX_ENTRIES]:
+                c.pop(k, None)
         try:
             config.ensure_dirs()
             tmp = _file().with_suffix('.json.tmp')

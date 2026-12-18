@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import asr_models, config, dedupe, pipeline, translation_cache, vram
+from . import asr_models, config, dedupe, maintenance, pipeline, translation_cache, vram
 from .consensus import apply_engine_to_conflicts, public_conflicts, resolve_unit, write_consensus_files
 from .subtitle_export import export_group_subtitles
 from .store import atomic_write_json, store
@@ -26,6 +26,13 @@ try:
     # A previous app process may have been closed while a batch was running.
     # Mark those stale 'processing' batches as resumable before serving the UI.
     pipeline.recover_interrupted()
+except Exception:
+    pass
+try:
+    # Drop regenerable leftovers (finished groups' prepared.wav, stale chunk
+    # checkpoints, oversized logs, orphaned uploads) so the data folder does
+    # not keep growing across daily use.
+    maintenance.sweep()
 except Exception:
     pass
 
@@ -849,6 +856,12 @@ def export_group_subtitles_to_audio(bid: str, gid: str):
 def clear_translation_cache():
     translation_cache.clear()
     return {'ok': True, 'size': 0}
+
+
+@app.post('/api/maintenance/sweep')
+def maintenance_sweep():
+    """Manually clean regenerable runtime artifacts (never user results)."""
+    return {'ok': True, **maintenance.sweep()}
 
 
 @app.get('/api/health')

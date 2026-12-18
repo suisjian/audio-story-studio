@@ -326,6 +326,12 @@
           <div class="form-line"><button class="btn ghost small" id="btnClearSummaryLocalKey" type="button">清除总结本地 API Key</button><span class="muted small">与翻译区域的本地小模型配置互不影响。</span></div>
         </details>
       </div>
+
+      <div class="form-section">
+        <h3>④ 存储维护</h3>
+        <div class="form-line"><button class="btn ghost small" id="btnSweepStorage" type="button">清理临时文件</button><span class="muted small" id="sweepHint">处理完成后会自动删除临时音频；也可手动清理残留。</span></div>
+        <p class="muted small">自动清理的内容：已完成音频组的 prepared.wav 临时音频（重新处理时会自动重新生成）、识别分块检查点残留、过长的运行日志（保留尾部）、已删除批次的上传残留。不会删除字幕、译文、总结、共识等任何结果文件。翻译缓存上限 2 万句，超出自动淘汰最旧条目。</p>
+      </div>
     </div>
     <div class="modal-foot">
       <span id="settingsStatus" class="muted small"></span>
