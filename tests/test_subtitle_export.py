@@ -26,10 +26,10 @@ class SubtitleExportTests(unittest.TestCase):
             rec = export_group_subtitles(gd, batch, g)
             # 2 Chinese (next to each audio) + 2 archived (original/bilingual) = 4
             self.assertEqual(len(rec['files']), 4)
-            self.assertEqual(rec['archive'], str(base / ARCHIVE_DIRNAME))
+            self.assertEqual(rec['archive'], str(a1.parent / ARCHIVE_DIRNAME))
             self.assertEqual((a1.parent / '01.プロローグ.zh.srt').read_text(encoding='utf-8'), 'ZH')
             self.assertEqual((a2.parent / '02.zh.srt').read_text(encoding='utf-8'), 'ZH')
-            arch = base / ARCHIVE_DIRNAME
+            arch = a1.parent / ARCHIVE_DIRNAME
             self.assertEqual((arch / '01.プロローグ.original.srt').read_text(encoding='utf-8'), 'ORIG')
             self.assertEqual((arch / '01.プロローグ.bilingual.srt').read_text(encoding='utf-8'), 'BI')
             # no raw ASR files and no original/bilingual next to the audio
@@ -64,6 +64,29 @@ class SubtitleExportTests(unittest.TestCase):
             g = {'id': 'g', 'members': [{'rel': 'a.wav'}], 'representative': {'path': str(a)}}
             rec = export_group_subtitles(gd, {'source': str(base)}, g)
             self.assertEqual(rec['files'], [])
+
+    def test_same_name_different_subfolders_do_not_overwrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            a1 = base / '第一话' / '01.wav'
+            a2 = base / '第二话' / '01.wav'
+            a1.parent.mkdir(parents=True); a1.write_bytes(b'x')
+            a2.parent.mkdir(parents=True); a2.write_bytes(b'y')
+            g1 = base / 'g1'; g1.mkdir()
+            g2 = base / 'g2'; g2.mkdir()
+            (g1 / 'original.srt').write_text('ONE', encoding='utf-8')
+            (g1 / 'translated.srt').write_text('Z1', encoding='utf-8')
+            (g2 / 'original.srt').write_text('TWO', encoding='utf-8')
+            (g2 / 'translated.srt').write_text('Z2', encoding='utf-8')
+            batch = {'source': str(base), 'kind': 'path'}
+            gr1 = {'id': 'g001', 'members': [{'rel': '第一话/01.wav'}], 'representative': {'rel': '第一话/01.wav', 'path': str(a1), 'duration': 1}}
+            gr2 = {'id': 'g002', 'members': [{'rel': '第二话/01.wav'}], 'representative': {'rel': '第二话/01.wav', 'path': str(a2), 'duration': 1}}
+            export_group_subtitles(g1, batch, gr1)
+            export_group_subtitles(g2, batch, gr2)
+            self.assertEqual((a1.parent / ARCHIVE_DIRNAME / '01.original.srt').read_text(encoding='utf-8'), 'ONE')
+            self.assertEqual((a2.parent / ARCHIVE_DIRNAME / '01.original.srt').read_text(encoding='utf-8'), 'TWO')
+            self.assertEqual((base / '第一话' / ARCHIVE_DIRNAME).is_dir(), True)
+            self.assertEqual((base / '第二话' / ARCHIVE_DIRNAME).is_dir(), True)
 
 
 if __name__ == '__main__':

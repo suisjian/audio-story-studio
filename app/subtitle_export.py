@@ -104,7 +104,8 @@ def export_group_subtitles(group_dir: str | Path, batch: dict[str, Any], group: 
 
     # 2) Original + bilingual into one archive sub-folder under the audio root.
     rep = group.get('representative') or {}
-    rep_stem = Path(str(rep.get('path') or rep.get('rel') or group.get('id') or 'audio')).stem
+    rep_path_str = str(rep.get('path') or rep.get('rel') or '')
+    rep_stem = Path(rep_path_str).stem or str(group.get('id') or 'audio')
     archive_items: list[tuple[str, Path]] = []
     for name, suffix in _ARCHIVE_SPECS:
         src = gd / name
@@ -114,7 +115,14 @@ def export_group_subtitles(group_dir: str | Path, batch: dict[str, Any], group: 
         except OSError:
             continue
     if archive_items:
-        archive = _archive_root(batch, gd) / ARCHIVE_DIRNAME
+        # Archive goes into a 字幕存档 folder next to the representative audio ITSELF
+        # (not the batch common-path root).  So files dropped from different folders
+        # never land on a drive root / fail silently on a read-only root, and
+        # same-named audios living in different subfolders each keep their own
+        # archive instead of overwriting one another.
+        rep_dir = Path(rep_path_str).parent if rep_path_str else None
+        base_dir = rep_dir if (rep_dir is not None and str(rep_dir) not in ('', '.', '\\')) else _archive_root(batch, gd)
+        archive = base_dir / ARCHIVE_DIRNAME
         try:
             archive.mkdir(parents=True, exist_ok=True)
         except Exception as e:
