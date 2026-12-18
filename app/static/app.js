@@ -788,7 +788,7 @@
     h += '<div class="gd-block"><h3>下载</h3>' + outputLinks(d) + '</div>';
     h += '<div class="gd-block"><h3>音频文件夹内的字幕</h3>' + exportedSubtitlesHtml(g) +
       '<div class="form-line"><button type="button" class="btn tiny ghost" id="btnExportSubtitles">保存到音频文件夹</button>' +
-      '<span class="muted small">中文 &lt;同名&gt;.zh.srt 写在音频旁；原文 / 双语集中存到音频根目录下的「字幕存档」文件夹</span></div></div>';
+      '<span class="muted small">中文 &lt;同名&gt;.zh.srt 写在音频旁；原文 / 双语存到「音频目录\字幕存档\&lt;音频名&gt;\original.srt、bilingual.srt」（每个音频一个子文件夹，不同目录同名不覆盖）</span></div></div>';
     h += '<div class="gd-block"><h3>故事总结</h3>' + storyHtml(d.story) + '</div>';
     h += conflictSection(d);
     h += translationCompareHtml(d);

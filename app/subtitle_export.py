@@ -107,22 +107,20 @@ def export_group_subtitles(group_dir: str | Path, batch: dict[str, Any], group: 
     rep_path_str = str(rep.get('path') or rep.get('rel') or '')
     rep_stem = Path(rep_path_str).stem or str(group.get('id') or 'audio')
     archive_items: list[tuple[str, Path]] = []
-    for name, suffix in _ARCHIVE_SPECS:
+    for name, _suffix in _ARCHIVE_SPECS:
         src = gd / name
         try:
             if src.is_file() and src.stat().st_size > 0:
-                archive_items.append((suffix, src))
+                archive_items.append((name, src))
         except OSError:
             continue
     if archive_items:
-        # Archive goes into a 字幕存档 folder next to the representative audio ITSELF
-        # (not the batch common-path root).  So files dropped from different folders
-        # never land on a drive root / fail silently on a read-only root, and
-        # same-named audios living in different subfolders each keep their own
-        # archive instead of overwriting one another.
+        # Layout: <audio folder>/字幕存档/<audio name>/original.srt (+ bilingual.srt).
+        # One per-audio subfolder under 字幕存档, so same-named audios in different
+        # folders never collide, and multi-folder drops never land on a drive root.
         rep_dir = Path(rep_path_str).parent if rep_path_str else None
         base_dir = rep_dir if (rep_dir is not None and str(rep_dir) not in ('', '.', '\\')) else _archive_root(batch, gd)
-        archive = base_dir / ARCHIVE_DIRNAME
+        archive = base_dir / ARCHIVE_DIRNAME / rep_stem
         try:
             archive.mkdir(parents=True, exist_ok=True)
         except Exception as e:
@@ -130,8 +128,8 @@ def export_group_subtitles(group_dir: str | Path, batch: dict[str, Any], group: 
             archive = None
         if archive is not None:
             rec['archive'] = str(archive)
-            for suffix, src in archive_items:
-                dst = archive / (rep_stem + suffix)
+            for name, src in archive_items:
+                dst = archive / name
                 try:
                     dst.write_bytes(src.read_bytes())
                     files.append(str(dst))
