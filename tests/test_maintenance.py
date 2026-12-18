@@ -122,7 +122,7 @@ class FinalizeCleanupTests(unittest.TestCase):
             (gd / 'prepared.wav').write_bytes(b'a' * 100)
             (gd / 'asr_whisper.json.parts.json').write_text('{}')
             with patch.object(pipeline, 'store', fake):
-                pipeline._finalize_batch_counts(batches['b1'])
+                pipeline._export_and_cleanup_finished(batches['b1'])
             self.assertFalse((gd / 'prepared.wav').exists())
             self.assertFalse((gd / 'asr_whisper.json.parts.json').exists())
 

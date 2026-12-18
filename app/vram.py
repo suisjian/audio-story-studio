@@ -32,17 +32,34 @@ def _load_cal() -> dict:
         return {}
 
 
+_gpu_name_cache = None
+
+
+def _gpu_key() -> str:
+    """Identify the current GPU so measured calibration is never shared across
+    different cards.  Cached per process (nvidia-smi is only run once)."""
+    global _gpu_name_cache
+    if _gpu_name_cache is None:
+        try:
+            g = gpu_info()
+            _gpu_name_cache = str((g or {}).get('name') or 'nogpu')
+        except Exception:
+            _gpu_name_cache = 'nogpu'
+    return _gpu_name_cache
+
+
 def record_calibration(engine: str, backend: str, compute_type: str, peak_mb: int) -> None:
     """Store an observed peak (MiB) so future estimates self-calibrate per machine."""
     if not peak_mb or peak_mb <= 0:
         return
-    key = f'{engine}|{backend}|{compute_type or ""}'
+    gk = _gpu_key()
+    key = f'{gk}|{engine}|{backend}|{compute_type or ""}'
     with _cal_lock:
         d = _load_cal()
         prev = d.get(key) or {}
         d[key] = {'peak_mb': max(int(peak_mb), int(prev.get('peak_mb') or 0)),
                   'samples': int(prev.get('samples') or 0) + 1,
-                  'engine': engine, 'backend': backend, 'compute_type': compute_type or ''}
+                  'engine': engine, 'backend': backend, 'compute_type': compute_type or '', 'gpu': gk}
         try:
             config.ensure_dirs()
             tmp = _cal_file().with_suffix('.json.tmp')
@@ -53,16 +70,18 @@ def record_calibration(engine: str, backend: str, compute_type: str, peak_mb: in
 
 
 def get_calibration(engine: str, backend: str, compute_type: str = '', any_fallback: bool = True):
+    gk = _gpu_key()
     with _cal_lock:
         d = _load_cal()
-    e = d.get(f'{engine}|{backend}|{compute_type}')
+    e = d.get(f'{gk}|{engine}|{backend}|{compute_type}')
     if e:
         return int(e['peak_mb'])
     if not any_fallback:
         return None
     best = None
     for v in d.values():
-        if v.get('engine') == engine and v.get('backend') == backend:
+        if (v.get('engine') == engine and v.get('backend') == backend
+                and v.get('gpu', gk) == gk):
             best = max(best or 0, int(v['peak_mb']))
     return best
 

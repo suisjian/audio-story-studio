@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +83,7 @@ def _is_qwen3_aligner_dir(path: Path) -> bool:
     return mt == 'qwen3_forced_aligner'
 
 
-def discover_models(settings: dict[str, Any] | None = None,
+def _discover_models_uncached(settings: dict[str, Any] | None = None,
                     models_dir_override: str | Path | None = None) -> list[dict[str, Any]]:
     """Return built-in choices first, then models discovered in the models folder."""
     s = settings if settings is not None else config.load_settings()
@@ -207,6 +208,53 @@ def discover_models(settings: dict[str, Any] | None = None,
         except Exception:
             continue
     return out
+
+
+# discover_models() rglobs the (potentially multi-GB) models tree and parses every
+# config.json.  get_model/is_translate_only/label_for/engine_ids all call it, and the
+# UI polls get_batch repeatedly, so we cache the result.  The cache key includes the
+# models folder mtime + the path settings, so adding a model directory or changing
+# paths invalidates automatically; a force=True rescan (opening settings) and
+# invalidate_discover_cache() (after saving settings) cover the rest.  Callers get
+# copies so mutating the returned dicts never corrupts the cache.
+_discover_lock = threading.Lock()
+_discover_cache: list[dict[str, Any]] | None = None
+_discover_cache_key: tuple | None = None
+
+
+def _make_cache_key(s: dict[str, Any], md: Path) -> tuple:
+    try:
+        mtime = md.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    return (str(md), mtime, str(s.get('qwen_asr_dir') or ''),
+            str(s.get('whisper_model_path') or ''), str(s.get('qwen_aligner_dir') or ''))
+
+
+def invalidate_discover_cache() -> None:
+    global _discover_cache, _discover_cache_key
+    with _discover_lock:
+        _discover_cache = None
+        _discover_cache_key = None
+
+
+def discover_models(settings: dict[str, Any] | None = None,
+                    models_dir_override: str | Path | None = None,
+                    force: bool = False) -> list[dict[str, Any]]:
+    if models_dir_override is not None:
+        return _discover_models_uncached(settings, models_dir_override)
+    global _discover_cache, _discover_cache_key
+    s = settings if settings is not None else config.load_settings()
+    md = models_dir(s)
+    key = _make_cache_key(s, md)
+    with _discover_lock:
+        if not force and _discover_cache is not None and _discover_cache_key == key:
+            return [dict(m) for m in _discover_cache]
+    out = _discover_models_uncached(s, None)
+    with _discover_lock:
+        _discover_cache = out
+        _discover_cache_key = key
+    return [dict(m) for m in out]
 
 
 def engine_ids(settings: dict[str, Any] | None = None) -> list[str]:

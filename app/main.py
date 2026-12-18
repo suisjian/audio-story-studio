@@ -67,7 +67,8 @@ if STATIC_DIR.exists():
 def _settings_payload(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     s = settings or config.load_settings()
     out = config.public_settings(s)
-    models = asr_models.discover_models(s)
+    # Opening settings forces a rescan so freshly added model files always appear.
+    models = asr_models.discover_models(s, force=True)
     for m in models:
         # 显存需求：优先本机实测校准，否则按模型大小/精度估算
         m['vram_mb'] = vram.estimate_model_vram(m['id'], s)
@@ -158,6 +159,7 @@ def put_settings(payload: dict[str, Any] = Body(...)):
     for k, v in norm.items():
         s[k] = v
     config.save_settings(s)
+    asr_models.invalidate_discover_cache()
     return _settings_payload(s)
 
 
@@ -401,13 +403,12 @@ def _group_outputs(bid: str, gid: str) -> list[dict[str, Any]]:
 
 @app.get('/api/batches/{bid}')
 def get_batch(bid: str):
-    b = store.get(bid)
-    if b is None:
+    out = store.snapshot(bid)
+    if out is None:
         raise HTTPException(404, '批次不存在')
-    out = copy.deepcopy(b)
     out['running'] = pipeline.is_running(bid)
     _settings = config.load_settings()
-    out['options'] = config.get_batch_options(b, _settings)
+    out['options'] = config.get_batch_options(out, _settings)
     for g in out.get('groups', []):
         g['outputs'] = _group_outputs(bid, g['id'])
     # Read-only detection: older builds compared a normal ASR's Japanese text
@@ -440,14 +441,14 @@ def get_batch(bid: str):
 
 @app.get('/api/batches/{bid}/groups/{gid}')
 def get_group(bid: str, gid: str):
-    b = store.get(bid)
+    b = store.snapshot(bid)
     if b is None:
         raise HTTPException(404, '批次不存在')
     g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
     if g is None:
         raise HTTPException(404, '音频组不存在')
     gd = store.group_dir(bid, gid)
-    out: dict[str, Any] = {'group': copy.deepcopy(g), 'outputs': _group_outputs(bid, gid)}
+    out: dict[str, Any] = {'group': g, 'outputs': _group_outputs(bid, gid)}
     try:
         cp = gd / 'consensus.json'
         if cp.exists():

@@ -157,13 +157,15 @@ def translate_cues(cues: list[dict[str, Any]], settings: dict[str, Any],
                 else:
                     for i, txt in _salvage_translations(out2).items():
                         local[i] = txt
-            still = [it['id'] for it in todo if it['id'] not in local]
-            if still:
-                raise LLMError(f'翻译缺少这些条目: {still[:20]}')
+            # Persist whatever DID translate before possibly raising, so a partial
+            # batch still saves its cost for the next run instead of re-billing.
             translation_cache.put_many({
                 translation_cache.make_key(provider, model, it['text'], glossary): local[it['id']]
                 for it in todo if local.get(it['id'])
             })
+            still = [it['id'] for it in todo if it['id'] not in local]
+            if still:
+                raise LLMError(f'翻译缺少这些条目: {still[:20]}')
         result.update(local)
         if progress:
             progress(bi, len(batches))

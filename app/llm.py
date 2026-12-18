@@ -124,7 +124,6 @@ def chat(settings: dict[str, Any], messages: list[dict[str, str]], *,
     }
     if json_mode:
         body['response_format'] = {'type': 'json_object'}
-    data = json.dumps(body, ensure_ascii=False).encode('utf-8')
     last_err: Exception | None = None
     use_json_format = bool(json_mode)
     for attempt in range(3):

@@ -1016,6 +1016,7 @@ def _process_batch(bid: str) -> None:
         elif g.get('status') != 'failed':
             g['status'] = 'pending'
     _finalize_batch_counts(batch)
+    _export_and_cleanup_finished(batch)
     _set_progress(batch, 'ended' if batch.get('manual_ended') else ('done' if batch['stats']['failed'] == 0 else 'partial'),
                   batch['stats']['done'], len(groups),
                   f'完成 {batch["stats"]["done"]}/{len(groups)} 段唯一音频')
@@ -1036,11 +1037,15 @@ def _finalize_batch_counts(batch: dict[str, Any]) -> None:
     elif failed:
         batch['status'] = 'partial'
 
-    # Copy final subtitles next to the source audio whenever a group is finished,
-    # then drop the group's big temporary audio (prepared.wav) and any leftover
-    # chunk checkpoints.  They are regenerated automatically if the group is
-    # ever re-processed; conflict playback uses the ORIGINAL audio, not this wav.
-    for g in groups:
+
+def _export_and_cleanup_finished(batch: dict[str, Any]) -> None:
+    """Copy final subtitles next to the source audio for every finished group, then
+    drop the group's big temporary audio (prepared.wav) and leftover chunk
+    checkpoints.  Kept OUT of _finalize_batch_counts (which also runs on the cancel
+    and needs-key paths) so this heavy disk work happens only on normal completion.
+    Conflict playback reads the ORIGINAL audio, not prepared.wav, so deleting it is
+    safe; both are regenerated automatically if the group is re-processed."""
+    for g in _all_groups(batch):
         if g.get('status') != 'done':
             continue
         gd = store.group_dir(batch['id'], g['id'])

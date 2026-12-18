@@ -135,18 +135,19 @@ def _load_parts(out, bounds):
     try:
         d = json.loads(_parts_path(out).read_text(encoding='utf-8'))
         if d.get('bounds') == [list(b) for b in bounds]:
-            return {str(k): v for k, v in (d.get('chunks') or {}).items()}
+            return ({str(k): v for k, v in (d.get('chunks') or {}).items()},
+                    (d.get('detected') or None))
     except Exception:
         pass
-    return {}
+    return {}, None
 
 
-def _save_parts(out, bounds, chunks):
+def _save_parts(out, bounds, chunks, detected=None):
     try:
         p = _parts_path(out)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix('.json.tmp')
-        tmp.write_text(json.dumps({'bounds': [list(b) for b in bounds], 'chunks': chunks}, ensure_ascii=False), encoding='utf-8')
+        tmp.write_text(json.dumps({'bounds': [list(b) for b in bounds], 'chunks': chunks, 'detected': detected}, ensure_ascii=False), encoding='utf-8')
         os.replace(tmp, p)
     except Exception:
         pass
@@ -187,8 +188,7 @@ def _run_whisper(job, cfg, ctx):
     # instead of re-transcribing the whole file from zero.
     audio = _load_audio_array(job['audio'], 'whisper')
     bounds = _chunk_bounds(audio)
-    chunks = _load_parts(job['out'], bounds)
-    detected = None
+    chunks, detected = _load_parts(job['out'], bounds)
     for i, (s, e) in enumerate(bounds):
         if str(i) in chunks:
             continue
@@ -210,7 +210,7 @@ def _run_whisper(job, cfg, ctx):
             }
             segs.append(seg)
         chunks[str(i)] = segs
-        _save_parts(job['out'], bounds, chunks)
+        _save_parts(job['out'], bounds, chunks, detected)
     segments = []
     texts = []
     for i in range(len(bounds)):
@@ -322,8 +322,7 @@ def _run_faster_whisper(job, cfg, ctx):
     t0 = time.time()
     audio = _load_audio_array(job['audio'], 'faster_whisper')
     bounds = _chunk_bounds(audio)
-    chunks = _load_parts(job['out'], bounds)
-    detected = None
+    chunks, detected = _load_parts(job['out'], bounds)
     for i, (s, e) in enumerate(bounds):
         if str(i) in chunks:
             continue
@@ -343,7 +342,7 @@ def _run_faster_whisper(job, cfg, ctx):
                 continue
             rows.append({'start': st, 'end': en, 'text': text})
         chunks[str(i)] = rows
-        _save_parts(job['out'], bounds, chunks)
+        _save_parts(job['out'], bounds, chunks, detected)
     segments = []
     texts = []
     for i in range(len(bounds)):

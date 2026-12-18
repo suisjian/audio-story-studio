@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import secrets
@@ -75,6 +76,15 @@ class Store:
     def get(self, bid: str) -> dict[str, Any] | None:
         with self.lock:
             return self.batches.get(bid)
+
+    def snapshot(self, bid: str) -> dict[str, Any] | None:
+        """Deep copy of a batch taken under the lock.  API handlers use this instead
+        of get()+deepcopy so serialization never races a pipeline thread mutating the
+        live batch object (get() intentionally returns the shared reference that the
+        pipeline updates in place for real-time progress)."""
+        with self.lock:
+            b = self.batches.get(bid)
+            return copy.deepcopy(b) if b is not None else None
 
     def list(self) -> list[dict[str, Any]]:
         with self.lock:

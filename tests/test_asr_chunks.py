@@ -32,11 +32,11 @@ class ChunkTests(unittest.TestCase):
             out = Path(d) / 'asr_x.json'
             bounds = [(0, 100), (100, 200)]
             chunks = {'0': [{'start': 0.0, 'end': 1.0, 'text': 'a'}]}
-            w._save_parts(out, bounds, chunks)
-            self.assertEqual(w._load_parts(out, bounds), chunks)
-            self.assertEqual(w._load_parts(out, [(0, 200)]), {})
+            w._save_parts(out, bounds, chunks, 'ja')
+            self.assertEqual(w._load_parts(out, bounds), (chunks, 'ja'))
+            self.assertEqual(w._load_parts(out, [(0, 200)]), ({}, None))
             w._drop_parts(out)
-            self.assertEqual(w._load_parts(out, bounds), {})
+            self.assertEqual(w._load_parts(out, bounds), ({}, None))
 
 
 if __name__ == '__main__':
