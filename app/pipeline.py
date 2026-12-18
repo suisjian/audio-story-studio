@@ -28,6 +28,10 @@ _running: set[str] = set()
 _cancel_events: dict[str, threading.Event] = {}
 
 
+class _StopRequested(Exception):
+    """Internal: raised from a cooperative progress callback after Stop/End."""
+
+
 def _claim(bid: str) -> bool:
     with _guard:
         if bid in _running:
@@ -309,8 +313,12 @@ def _process_batch(bid: str) -> None:
     ffmpeg = settings.get('ffmpeg_path') or ''
     with _guard:
         _ev = _cancel_events.get(bid)
-        if _ev is not None:
-            _ev.clear()
+        _early_cancel = bool(_ev is not None and _ev.is_set())
+    # A fresh run (including "继续处理" after a manual ended/stop state) starts
+    # without the old manual_ended flag; an early Stop/End requested before this
+    # thread actually started is preserved instead of being cleared.
+    if not _early_cancel:
+        batch['manual_ended'] = False
     batch['status'] = 'processing'
     batch['error'] = None
     batch['notice'] = None
@@ -442,6 +450,31 @@ def _process_batch(bid: str) -> None:
     # independent from the translation provider. Legacy 'inherit' maps to deepseek.
     summary_provider = sum_setting if sum_setting in ('deepseek', 'custom', 'local') else 'deepseek'
 
+    def _cancel_requested() -> bool:
+        _evx = _cancel_events.get(bid)
+        return bool(_evx is not None and _evx.is_set())
+
+    def _finish_cancelled() -> None:
+        ended = bool(batch.get('manual_ended'))
+        msg = ('已手动结束任务。已完成的阶段保留；如需补跑可点“继续处理”。' if ended
+               else '已按用户请求停止。已完成的阶段保留；点击“继续处理”可继续。')
+        batch['notice'] = msg
+        batch['error'] = None
+        _finalize_batch_counts(batch)
+        batch['status'] = 'ended' if ended else 'partial'
+        _set_progress(batch, 'interrupted', 0, 0, msg)
+        store.log(bid, msg)
+        store.save(batch)
+
+    def _stop_if_cancelled() -> bool:
+        if _cancel_requested():
+            _finish_cancelled()
+            return True
+        return False
+
+    if _stop_if_cancelled():
+        return
+
     # A retry after a failed attempt should retry failed groups; completed
     # stages are still skipped below via group['stages'].
     for g in groups:
@@ -453,6 +486,8 @@ def _process_batch(bid: str) -> None:
     # -------- Stage 1: prepare audio / stereo analysis --------
     todo = [g for g in groups if g.get('status') != 'done' and 'prep' not in g.get('stages', {})]
     for i, g in enumerate(todo, 1):
+        if _stop_if_cancelled():
+            return
         _set_progress(batch, 'prep', i - 1, len(todo), f'准备音频 {i}/{len(todo)}')
         try:
             gd = store.group_dir(bid, g['id'])
@@ -470,8 +505,13 @@ def _process_batch(bid: str) -> None:
             _mark_group_failed(g, f'准备音频失败: {e}')
             store.save(batch)
 
+    if _stop_if_cancelled():
+        return
+
     # -------- Stage 2: ASR engines, one worker per engine --------
     for engine in engines:
+        if _stop_if_cancelled():
+            return
         jobs: list[dict[str, Any]] = []
         for g in groups:
             st = g.get('stages', {})
@@ -578,13 +618,22 @@ def _process_batch(bid: str) -> None:
                 g = by_id.get(j['id'])
                 if g is not None and g.get('stages', {}).get(f'asr:{engine}') != 'done':
                     g['status'] = 'pending'
-            batch['status'] = 'ended' if batch.get('manual_ended') else 'partial'
-            batch['notice'] = ('已手动结束任务。已完成的阶段保留；如需补跑可点“继续处理”。' if rc == -9
-                               else f'{engine} 识别长时间无响应，已自动终止。点击“继续处理”可重试。')
+            if rc == -9:
+                if batch.get('manual_ended'):
+                    _msg = '已手动结束任务。已完成的阶段保留；如需补跑可点“继续处理”。'
+                    _status = 'ended'
+                else:
+                    _msg = '已按用户请求停止。已完成的阶段保留；点击“继续处理”可继续。'
+                    _status = 'partial'
+            else:
+                _msg = f'{engine} 识别长时间无响应，已自动终止。点击“继续处理”可重试。'
+                _status = 'partial'
+            batch['notice'] = _msg
             batch['error'] = None
-            _set_progress(batch, 'interrupted', 0, 0, batch['notice'])
-            store.log(bid, batch['notice'])
             _finalize_batch_counts(batch)
+            batch['status'] = 'ended' if batch.get('manual_ended') else _status
+            _set_progress(batch, 'interrupted', 0, 0, _msg)
+            store.log(bid, _msg)
             store.save(batch)
             return
         for j in jobs:
@@ -606,8 +655,13 @@ def _process_batch(bid: str) -> None:
         store.save(batch)
         _set_progress(batch, f'asr:{engine}', 100, 100, f'{engine} 识别完成')
 
+    if _stop_if_cancelled():
+        return
+
     # -------- Stage 3: consensus --------
     for g in groups:
+        if _stop_if_cancelled():
+            return
         if g.get('status') == 'failed':
             continue
         gd = store.group_dir(bid, g['id'])
@@ -696,6 +750,9 @@ def _process_batch(bid: str) -> None:
             pass
     store.save(batch)
 
+    if _stop_if_cancelled():
+        return
+
     # -------- Stage 4: translation --------
     def _pending_translation(g: dict[str, Any]) -> bool:
         return (g.get('status') != 'failed' and 'consensus' in g.get('stages', {})
@@ -719,6 +776,8 @@ def _process_batch(bid: str) -> None:
             _finalize_batch_counts(batch)
             return
         for gi, g in enumerate(groups, 1):
+            if _stop_if_cancelled():
+                return
             if not _pending_translation(g):
                 continue
             gd = store.group_dir(bid, g['id'])
@@ -730,22 +789,32 @@ def _process_batch(bid: str) -> None:
             try:
                 _set_progress(batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}：{g["representative"]["rel"]}')
                 cues = parse_srt(orig_srt.read_text(encoding='utf-8'))
+
+                def _tr_progress(a, b, gi=gi):
+                    _set_progress(batch, 'translate', gi - 1, len(groups),
+                                  f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）')
+                    if _cancel_requested():
+                        raise _StopRequested()
                 # Text translation only. ChickenRice v2 direct translation is no
                 # longer a translation-method option; it is used ONLY as the
                 # proofreading comparison candidate in Stage 4c (and as an ASR
                 # verification engine, without generating conflicts).
-                translated = translate_cues(cues, settings, provider=trans_provider,
-                                            progress=lambda a, b, gi=gi: _set_progress(
-                                                batch, 'translate', gi - 1, len(groups), f'翻译 {gi}/{len(groups)}（分批 {a}/{b}）'))
+                translated = translate_cues(cues, settings, provider=trans_provider, progress=_tr_progress)
                 qa = save_translation_outputs(gd, cues, translated)
                 g.setdefault('stages', {})['translate'] = 'done'
                 g.setdefault('stats', {})['translation'] = {'total': qa.get('total'), 'flagged': qa.get('flagged'),
                                                              'provider': trans_provider}
                 store.save(batch)
                 store.log(bid, f'{g["id"]}: 翻译完成（{provider_label(trans_provider)}），QA flagged {qa.get("flagged")}/{qa.get("total")}')
+            except _StopRequested:
+                _finish_cancelled()
+                return
             except Exception as e:
                 _mark_group_failed(g, f'翻译失败: {e}')
                 store.save(batch)
+
+    if _stop_if_cancelled():
+        return
 
     # -------- Stage 4b: translate both sides of disputed units --------
 
@@ -763,6 +832,8 @@ def _process_batch(bid: str) -> None:
 
     if compare and trans_provider != 'none':
         for gi, g in enumerate(groups, 1):
+            if _stop_if_cancelled():
+                return
             if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
                 continue
             gd = store.group_dir(bid, g['id'])
@@ -782,6 +853,9 @@ def _process_batch(bid: str) -> None:
                 _mark_group_failed(g, f'冲突候选翻译失败: {e}')
                 store.save(batch)
 
+    if _stop_if_cancelled():
+        return
+
     # -------- Stage 4c: translation-level proofreading (ChickenRice v2 direct) --------
     # When the normal text translation used an LLM provider, also show the
     # ChickenRice direct Chinese output next to the ASR original + its text
@@ -797,6 +871,8 @@ def _process_batch(bid: str) -> None:
     if do_cr_compare:
         cmp_threshold = float(settings.get('translation_compare_threshold') or 0.5)
         for gi, g in enumerate(groups, 1):
+            if _stop_if_cancelled():
+                return
             if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
                 continue
             if g.get('stages', {}).get('translate') != 'done':
@@ -857,6 +933,9 @@ def _process_batch(bid: str) -> None:
                 store.log(bid, f'{g["id"]}: 字幕校对（海南鸡饭 v2 直译）失败（不影响字幕结果）: {e}')
                 store.save(batch)
 
+    if _stop_if_cancelled():
+        return
+
     # -------- Stage 5: summary --------
     def _pending_summary(g: dict[str, Any]) -> bool:
         if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
@@ -885,6 +964,8 @@ def _process_batch(bid: str) -> None:
             _finalize_batch_counts(batch)
             return
         for gi, g in enumerate(groups, 1):
+            if _stop_if_cancelled():
+                return
             if not _pending_summary(g):
                 continue
             gd = store.group_dir(bid, g['id'])
@@ -904,6 +985,9 @@ def _process_batch(bid: str) -> None:
             except Exception as e:
                 _mark_group_failed(g, f'故事总结失败: {e}')
                 store.save(batch)
+
+    if _stop_if_cancelled():
+        return
 
     # -------- final status --------
     for g in groups:

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app import pipeline
+from app import config, pipeline
 
 
 class _FakeStore:
@@ -12,6 +12,9 @@ class _FakeStore:
 
     def list(self):
         return list(self.batches.values())
+
+    def get(self, bid):
+        return self.batches.get(bid)
 
     def save(self, batch):
         self.saved.append(batch['id'])
@@ -87,6 +90,20 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
         batch2 = {'id': 'b2', 'groups': [{'id': 'g001', 'status': 'done'}], 'stats': {}}
         pipeline._finalize_batch_counts(batch2)
         self.assertEqual(batch2['status'], 'done')
+
+    def test_resuming_an_ended_batch_clears_manual_ended(self):
+        # Clicking \"继续处理\" on an ended batch must start a fresh normal run;
+        # otherwise manual_ended would force the final status back to 'ended'.
+        batch = {'id': 'ended1', 'status': 'ended', 'manual_ended': True, 'groups': [], 'stats': {}, 'options': {}}
+        fake = _FakeStore({'ended1': batch})
+        with patch.object(pipeline, 'store', fake), \
+                patch.object(pipeline, '_running', set()), \
+                patch.object(pipeline, '_cancel_events', {}), \
+                patch.object(pipeline.config, 'load_settings', return_value=dict(config.DEFAULT_SETTINGS)), \
+                patch.object(pipeline.config, 'get_batch_options', return_value=config.normalize_batch_options({})):
+            pipeline._process_batch('ended1')
+        self.assertFalse(batch.get('manual_ended'))
+        self.assertEqual(batch['status'], 'failed')  # no groups, but manual_ended was reset
 
 
 if __name__ == '__main__':
