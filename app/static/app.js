@@ -37,7 +37,7 @@
     var body = null;
     if (opt.body != null) {
       if (typeof opt.body === 'string') body = opt.body;
-      else throw new Error('桌面版不支持上传；请用“选择文件夹”或本机路径扫描。');
+      else throw new Error('桌面版不支持上传；请用“选择文件夹”。');
     }
     var r = await window.pywebview.api.http_request(method, url, body);
     if (r.status >= 400) {
@@ -204,7 +204,7 @@
   function renderBatchList() {
     var el = byId('batchList');
     if (!state.batches.length) {
-      el.innerHTML = '<div class="empty">还没有批次。把文件夹拖进上面的区域，或者填一个本机路径。</div>';
+      el.innerHTML = '<div class="empty">还没有批次。把文件夹拖进上面的区域，或者点「选择文件夹」。</div>';
       byId('batchCount').textContent = '';
       return;
     }
@@ -1059,7 +1059,7 @@
   }
 
   async function uploadFileList(entriesList) {
-    if (window.__DESKTOP__) { toast('桌面版请用“选择文件夹”或本机路径扫描（直接读原文件，不上传）。'); return; }
+    if (window.__DESKTOP__) { toast('桌面版请用“选择文件夹”或直接拖入文件（直接读原文件，不上传）。'); return; }
     if (state.uploadBusy) { toast('上一次上传还在进行，请稍等。'); return; }
     if (!entriesList.length) { toast('没有找到可识别的音频文件'); return; }
     state.uploadBusy = true;
@@ -1130,11 +1130,9 @@
     toast('没有取到拖入文件的完整路径；请改用“选择音频文件”或“选择文件夹”按钮。');
   };
 
-  async function startScanByPath() {
-    var path = byId('pathInput').value.trim();
-    if (!path) { toast('先填写本机文件夹路径。'); return; }
-    var btn = byId('btnScanPath');
-    btn.disabled = true;
+  async function scanByPath(path) {
+    path = String(path || '').trim();
+    if (!path) { toast('没有选择文件夹。'); return; }
     try {
       toast('正在创建批次并扫描…', true);
       var r = await jsonPost('/api/batches/scan', {path: path, auto_process: false});
@@ -1144,7 +1142,6 @@
     } catch (e) {
       toast('扫描失败：' + e.message);
     } finally {
-      btn.disabled = false;
       state.toastTimer = setTimeout(function () { byId('toast').hidden = true; }, 3600);
     }
   }
@@ -1590,8 +1587,7 @@
     try {
       var p = await window.pywebview.api.pick_folder();
       if (!p) return;
-      byId('pathInput').value = p;
-      await startScanByPath();
+      await scanByPath(p);
     } catch (e) { toast('无法打开文件夹选择框：' + e.message); }
   }
 
@@ -1665,15 +1661,6 @@
       if (ab) applyBatchAsr(ab.dataset.batchApplyEngine);
     });
 
-    byId('btnScanPath').addEventListener('click', startScanByPath);
-    byId('pathInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startScanByPath(); });
-    byId('btnPickFolder').addEventListener('click', async function () {
-      if (window.__DESKTOP__) { await chooseDesktopFolder(); return; }
-      try {
-        var r = await jsonPost('/api/pick-folder', {});
-        if (r && r.path) { byId('pathInput').value = r.path; await startScanByPath(); }
-      } catch (e) { toast('无法打开文件夹选择框：' + e.message + '。请手动粘贴路径。'); }
-    });
 
     var dirInput = byId('dirInput');
     byId('btnChooseDir').addEventListener('click', function () { if (window.__DESKTOP__) chooseDesktopFolder(); else dirInput.click(); });

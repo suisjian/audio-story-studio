@@ -54,16 +54,6 @@
       </div>
       <input id="fileInput" type="file" accept="audio/*,.mp4,.mkv,.m4v,.webm" multiple hidden>
       <input id="dirInput" type="file" webkitdirectory multiple hidden>
-      <p class="drop-small">文件很大？用下方的「本机路径」直接扫描，不复制原文件。</p>
-    </div>
-  </section>
-
-  <section class="path-panel" aria-label="扫描本机路径">
-    <div class="path-label"><span class="dot"></span> 本机文件夹路径</div>
-    <div class="path-row">
-      <input id="pathInput" type="text" placeholder="例如 I:\音频\作品合集   （直接读取，不上传到浏览器）" autocomplete="off">
-      <button class="btn ghost" id="btnPickFolder">浏览…</button>
-      <button class="btn accent" id="btnScanPath">扫描并开始</button>
     </div>
   </section>
 
@@ -75,7 +65,7 @@
       </div>
       <span id="batchCount" class="count-label"></span>
     </div>
-    <div id="batchList" class="batch-list"><div class="empty">还没有批次。把文件夹拖进上面的区域，或者填一个本机路径。</div></div>
+    <div id="batchList" class="batch-list"><div class="empty">还没有批次。把文件夹拖进上面的区域，或者点「选择文件夹」。</div></div>
   </section>
 
   <section id="batchView" class="section-block" hidden>
