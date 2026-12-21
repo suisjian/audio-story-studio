@@ -14,6 +14,7 @@
     uploadBusy: false,
     toastTimer: null,
     optionsDirty: false,
+    compareDiffOnly: false,
     audioStopAt: 0,
     clipCache: {},
     docOutput: null,
@@ -715,14 +716,19 @@
     h += '<div class="hint">左右两方各按“上面：原文卡片、下面：翻译卡片”展示：<br>' +
       '• <b>左侧 · ' + esc(origLabel) + '</b>：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = ' + esc(trLabel) + ' 的中文翻译。<br>' +
       '• <b>右侧 · ' + esc(crLabel) + '</b>：<b>此模型不生成原文</b>，上方原文卡片保留为提示；下面的翻译卡片 = 它直接输出的中文直译。<br>' +
-      '这里只并排呈现两方的原文与翻译卡片供你人工校对，不再自动标记“低相似度/错误”。</div>';
-    h += '<div class="proof-toolbar"><b>' + esc(items.length) + '</b> 条字幕 · 原文 / 翻译卡片</div>';
+      '⚠ 相似度仅供校对参考（低于 ' + Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度）。</div>';
+    var st = cmp.stats || {};
+    h += '<div class="proof-toolbar"><b>' + esc(items.length) + '</b> 条字幕 · 低相似度 <b>' + esc(st.low_similarity || 0) +
+      '</b> 条 <label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异</label></div>';
     h += '<div class="proof-list">';
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
-      h += '<div class="proof-card" data-id="' + esc(it.id) + '">' +
+      var sim = it.similarity == null ? '—' : (Math.round(Number(it.similarity) * 100) + '%');
+      h += '<div class="proof-card' + (it.different ? ' diff' : '') + '" data-id="' + esc(it.id) + '" data-diff="' + (it.different ? '1' : '0') + '"' +
+        (state.compareDiffOnly && !it.different ? ' style="display:none"' : '') + '>' +
         '<div class="proof-head"><span class="time">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) + '</span>' +
-        '<span class="tag">#' + esc(it.id) + '</span></div>' +
+        '<span class="tag">#' + esc(it.id) + '</span>' +
+        '<span class="tag' + (it.different ? ' red' : ' green') + '">相似度 ' + esc(sim) + (it.different ? ' · 低相似度' : '') + '</span></div>' +
         '<div class="proof-sides">' +
           '<div class="proof-side asr">' +
             '<div class="proof-side-title">' + esc(origLabel) + '</div>' +
@@ -868,6 +874,7 @@
     state.detail = null;
     state.detailGid = null;
     state.detailSig = '';
+    state.compareDiffOnly = false;
     renderGroupList();
     try { await fetchGroupDetail(gid); } catch (e) { toast('读取音频详情失败：' + e.message); }
   }
@@ -1610,6 +1617,12 @@
       var item = b.closest('.conflict-item');
       if (!item) return;
       resolveConflict(item.dataset.unit, b.dataset.resolveChoice, item);
+    });
+    byId('groupDetail').addEventListener('change', function (e) {
+      if (!e.target || e.target.id !== 'chkCompareDiffOnly') return;
+      state.compareDiffOnly = !!e.target.checked;
+      var cards = byId('groupDetail').querySelectorAll('#translationCompare .proof-card');
+      for (var i = 0; i < cards.length; i++) cards[i].style.display = (state.compareDiffOnly && cards[i].dataset.diff !== '1') ? 'none' : '';
     });
     byId('btnProcess').addEventListener('click', async function () {
       try {
