@@ -109,5 +109,27 @@ class SubtitleExportTests(unittest.TestCase):
             self.assertEqual((base / '02.zh.srt').read_text(encoding='utf-8'), 'B')
 
 
+    def test_cross_group_paths_are_refused(self):
+        from unittest.mock import patch
+        import app.subtitle_export as se
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            a1 = base / '01.wav'; a2 = base / '02.wav'
+            a1.write_bytes(b'x'); a2.write_bytes(b'y')
+            g1 = base / 'g1'; g1.mkdir()
+            (g1 / 'translated.srt').write_text('A', encoding='utf-8')
+            batch = {'source': str(base), 'kind': 'files', 'file_paths': [str(a1), str(a2)],
+                     'groups': [{'id': 'g001', 'members': [{'rel': '01.wav'}]},
+                                {'id': 'g002', 'members': [{'rel': '02.wav'}]}]}
+            gr1 = {'id': 'g001', 'members': [{'rel': '01.wav'}],
+                   'representative': {'rel': '01.wav', 'path': str(a1)}}
+            # simulate a regression that hands us batch-wide paths
+            with patch.object(se, '_audio_paths', lambda b, g: [a1, a2]):
+                rec = se.export_group_subtitles(g1, batch, gr1)
+            self.assertTrue((base / '01.zh.srt').exists())
+            self.assertFalse((base / '02.zh.srt').exists())  # owned guard blocked it
+            self.assertTrue(any('不属于本组' in e for e in rec.get('errors', [])))
+
+
 if __name__ == '__main__':
     unittest.main()

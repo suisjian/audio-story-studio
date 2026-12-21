@@ -27,15 +27,36 @@ _ARCHIVE_SPECS = (
 ARCHIVE_DIRNAME = '字幕存档'
 
 
+def _norm_key(p: Path) -> str:
+    try:
+        return str(p.resolve()).lower()
+    except Exception:
+        return str(p).lower()
+
+
+def _owned_audio_keys(batch: dict[str, Any], group: dict[str, Any]) -> set[str]:
+    """Audio paths that really belong to THIS group (its members + representative).
+    Used as a hard guard: an export may never write a zh.srt onto another group's
+    audio, even if some future code path accidentally hands us batch-wide paths."""
+    keys: set[str] = set()
+    base = Path(str(batch.get('source') or ''))
+    if str(base):
+        for m in group.get('members') or []:
+            rel = str(m.get('rel') or '')
+            if rel:
+                keys.add(_norm_key(base / rel))
+    rep = group.get('representative') or {}
+    if rep.get('path'):
+        keys.add(_norm_key(Path(str(rep['path']))))
+    return keys
+
+
 def _audio_paths(batch: dict[str, Any], group: dict[str, Any]) -> list[Path]:
     out: list[Path] = []
     seen: set[str] = set()
 
     def add(p: Path) -> None:
-        try:
-            key = str(p.resolve()).lower()
-        except Exception:
-            key = str(p).lower()
+        key = _norm_key(p)
         if key in seen:
             return
         try:
@@ -95,10 +116,18 @@ def export_group_subtitles(group_dir: str | Path, batch: dict[str, Any], group: 
     except OSError:
         zh_ok = False
     if zh_ok:
+        owned = _owned_audio_keys(batch, group)
         for audio in _audio_paths(batch, group):
+            if _norm_key(audio) not in owned:
+                errors.append(f'{audio}: 不属于本组，已跳过（避免跨组覆盖 zh.srt）')
+                continue
             dst = audio.parent / (audio.stem + zh_suffix)
             try:
-                dst.write_bytes(zh_src.read_bytes())
+                src_bytes = zh_src.read_bytes()
+                dst.write_bytes(src_bytes)
+                if dst.read_bytes() != src_bytes:
+                    errors.append(f'{dst}: 写入后回读校验不一致')
+                    continue
                 files.append(str(dst))
                 note(audio.parent)
             except Exception as e:
