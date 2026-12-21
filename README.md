@@ -88,7 +88,7 @@
 - **字幕校对（翻译层对比 · 两方原文/翻译卡片）**：开启 `chickenrice_compare`（默认开）后，文本翻译（deepseek/custom/local）完成后再用海南鸡饭 v2 直译一遍音频，生成 `translation_compare.json`；组详情的“字幕校对 · 原文 / 翻译卡片”把两方并排展示，每一方都是**上面原文卡片、下面翻译卡片**：
   - **左侧 ASR 方**（如 Whisper large-v3）：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = 文本翻译 provider 的中文译文（`original_label` / `translated_provider` 标在标题/标签上）。
   - **右侧 海南鸡饭 v2 直译方**：**此模型不生成原文**，原文卡片保留为提示“此模型不生成原文（仅输出中文直译）”；翻译卡片 = 它直接输出的中文。
-  - **可操作的翻译层字幕校对**：相似度低于 `translation_compare_threshold`（默认 0.5）标红「低相似度」、卡片头部有「相似度 XX%」徽标（绿=正常）；工具条有低相似度条数、已确认/未确认计数和「只看低相似度差异」筛选。每条卡片有「▶ 试听此段」（桌面版按条目 start/end 截 mp3 经 webview 桥播放；网页版跳到该段并自动暂停），以及「采用左侧译文」「采用右侧直译」「自定义文本」「丢弃这条」。选择会写回 `translation_compare.json`（`final_text`/`final_source`/`reviewed`）、`translation.json` 和 `translated.srt`/`bilingual.srt`/`translation_qa.json`，并立即重新导出；同时清空该组 `summary` 阶段，点“继续处理”只重跑总结。`original.srt` 不变。
+  - **可操作的翻译层字幕校对**：相似度三档配色（界面固定）：<20% 红「低相似度」、20%~50% 黄「疑似类似」、≥50% 绿；卡片头部有「相似度 XX%」徽标；工具条有红/黄/绿三色计数、已确认/未确认计数和「只看低相似度差异（红/黄）」筛选。每条卡片有「▶ 试听此段」（桌面版按条目 start/end 截 mp3 经 webview 桥播放；网页版跳到该段并自动暂停）；**直接点击左侧译文或右侧译文整块即采用该侧**（也可输入自定义文本 / 丢弃这条）；页面滚动位置在重绘后保留。选择会写回 `translation_compare.json`（`final_text`/`final_source`/`reviewed`）、`translation.json` 和 `translated.srt`/`bilingual.srt`/`translation_qa.json`，并立即重新导出；同时清空该组 `summary` 阶段，点“继续处理”只重跑总结。`original.srt` 不变。
 - **双 ASR 中包含只输出中文直译的模型（如海南鸡饭 v2 CT2）时不再误报冲突**：这种模型不生成原文，拿它的中文输出与 V3 的日文原文逐字比较会把每条都判成低相似度/待确认冲突。现在 `asr_models.is_translate_only` 识别这类模型后自动跳过原文级冲突比对（`conflicts=0`、`needs_review=False`）：
   - 原文改由正常 ASR（如 Whisper large-v3）提供；如果原主 ASR 选的是直译模型而校验是正常 ASR，则自动改用正常 ASR 作为原文来源；
   - 直译模型的输出作为翻译候选；在“字幕校对 · 原文 / 翻译卡片”里与文本翻译译文按左右两方卡片对照（左侧原文卡片 + 翻译卡片；右侧提示“此模型不生成原文” + 它的中文输出）；
@@ -415,7 +415,7 @@ DeepSeek API 需要你自己的 Key，在设置里填（不会回显，也不会
 - asr_device：auto（默认）/ cuda / cpu，统一控制 Qwen3、openai-whisper、faster-whisper 的本地运行设备。
 - faster_whisper_compute_type：auto（默认）/ float16 / bfloat16 / int8_float16 / int8_bfloat16 / int8，faster-whisper CT2 模型的精度档。
 - chickenrice_model_id：海南鸡饭 v2 本地直译模型（留空=第一个已发现）；只用于“字幕校对”对照候选，不再作为翻译方式
-- chickenrice_compare（默认 true）：翻译层“字幕校对”对比开关；translation_compare_threshold（默认 0.5）为低相似度标记阈值，界面据此标红并支持「只看低相似度差异」过滤。
+- chickenrice_compare（默认 true）：翻译层“字幕校对”对比开关；translation_compare_threshold（默认 0.5）为后端 `different`/`low_similarity` 统计阈值；界面红/黄/绿三档配色固定为 <20% / 20~50% / ≥50%，并支持「只看低相似度差异（红/黄）」过滤。
 - asr_tier_* / asr_model_tier_labels / asr_model_vram_overrides 是旧版档位字段：UI 已移除（不再使用/显示），保留仅为兼容旧 settings.json。
 - ASR 设备：选 cuda 但 CUDA 不可用、或显存 OOM 时会明确报错（提示关闭占显存程序/换更小的模型/查看设置页动态显存提示）；选 auto 时自动用 CUDA，没有才用 CPU。Qwen3 批大小固定默认 4，不再提供界面调整。
 - deepseek_model（默认 deepseek-v4-flash）、deepseek_base_url、deepseek_api_key。

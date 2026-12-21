@@ -189,6 +189,7 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .tag.green { background: #dcebdc; color: #266a45; }
 .tag.orange { background: #f7e4d2; color: #94562b; }
 .tag.red { background: #f3d6d2; color: #8e3a2e; }
+.tag.yellow { background: #f7efc9; color: #7a6413; }
 .gc-stages { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
 .stage { width: 100%; display: flex; gap: 5px; margin-top: 9px; flex-wrap: wrap; }
 .stage span { font-size: 10px; color: #a6a99f; border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; }
@@ -366,6 +367,8 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .proof-list { display: flex; flex-direction: column; gap: 10px; max-height: 720px; overflow: auto; padding-right: 4px; }
 .proof-card { border: 1px solid #e2dccb; border-radius: 12px; padding: 9px 11px; background: #fbfaf5; }
 .proof-card.diff { border-color: #d9907f; border-left: 4px solid #c9553d; background: #fdf5f1; }
+.proof-card.sim-red { border-color: #d9907f; border-left: 4px solid #c9553d; background: #fdf5f1; }
+.proof-card.sim-yellow { border-color: #d9c07f; border-left: 4px solid #c99a2e; background: #fcf8e8; }
 .proof-filter { margin-left: 10px; cursor: pointer; user-select: none; }
 .proof-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 12px; }
 .proof-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }

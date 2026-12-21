@@ -712,6 +712,16 @@
     return '未确认';
   }
 
+  function simTier(similarity) {
+    if (similarity == null) return '';
+    var n = Number(similarity);
+    if (isNaN(n)) return '';
+    var pct = Math.round(n * 100);
+    if (pct < 20) return 'red';
+    if (pct < 50) return 'yellow';
+    return 'green';
+  }
+
   function translationCompareHtml(d) {
     var cmp = d.translation_compare;
     if (!cmp || !cmp.items) return '';
@@ -725,17 +735,22 @@
     h += '<div class="hint">左右两方各按“上面：原文卡片、下面：翻译卡片”展示：<br>' +
       '• <b>左侧 · ' + esc(origLabel) + '</b>：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = ' + esc(trLabel) + ' 的中文翻译。<br>' +
       '• <b>右侧 · ' + esc(crLabel) + '</b>：<b>此模型不生成原文</b>，上方原文卡片保留为提示；下面的翻译卡片 = 它直接输出的中文直译。<br>' +
-      '⚠ 相似度低于 ' + Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度；点「▶ 试听此段」听原音核对。' +
+      '⚠ 相似度配色：<20% 红（低相似度）；20%~50% 黄（疑似类似）；≥50% 绿。点「▶ 试听此段」听原音核对。' +
       '确认后直接点左侧或右侧的译文（整块可点）即可采用，也可在下方输入自定义文本或丢弃这条；会立即更新最终中文字幕，保存后请点“继续处理”重新生成故事总结。</div>';
     var st = cmp.stats || {};
     var reviewedCount = 0, unresolvedCount = 0;
+    var tierCounts = {red: 0, yellow: 0, green: 0};
     for (var ri = 0; ri < items.length; ri++) {
+      var rtier = simTier(items[ri].similarity);
+      if (rtier) tierCounts[rtier]++;
       if (items[ri].reviewed) reviewedCount++;
-      else if (items[ri].different) unresolvedCount++;
+      else if (rtier === 'red' || rtier === 'yellow') unresolvedCount++;
     }
-    h += '<div class="proof-toolbar"><b>' + esc(items.length) + '</b> 条字幕 · 低相似度 <b>' + esc(st.low_similarity || 0) +
-      '</b> 条 · 已确认 <b>' + esc(reviewedCount) + '</b> 条 · 未确认低相似度 <b>' + esc(unresolvedCount) + '</b> 条 ' +
-      '<label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异</label></div>';
+    h += '<div class="proof-toolbar"><b>' + esc(items.length) + '</b> 条字幕 · <span class="tag red">红 &lt;20%</span> <b>' + esc(tierCounts.red) +
+      '</b> · <span class="tag yellow">黄 20%~50% 疑似类似</span> <b>' + esc(tierCounts.yellow) +
+      '</b> · <span class="tag green">绿 ≥50%</span> <b>' + esc(tierCounts.green) +
+      '</b> · 已确认 <b>' + esc(reviewedCount) + '</b> 条 · 未确认低相似度 <b>' + esc(unresolvedCount) + '</b> 条 ' +
+      '<label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异（红/黄）</label></div>';
     var desktopProof = !!window.__DESKTOP__;
     var proofAudioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';
     h += '<div class="proof-audio"><audio id="proofAudio" controls preload="' + (desktopProof ? 'none' : 'metadata') + '"' +
@@ -745,13 +760,15 @@
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
       var sim = it.similarity == null ? '—' : (Math.round(Number(it.similarity) * 100) + '%');
+      var simT = simTier(it.similarity);
+      var lowSim = simT === 'red' || simT === 'yellow';
       var fs = it.final_source || '';
       var isReviewed = !!it.reviewed;
-      h += '<div class="proof-card' + (it.different ? ' diff' : '') + (isReviewed ? ' reviewed' : '') + '" data-id="' + esc(it.id) + '" data-diff="' + (it.different ? '1' : '0') + '"' +
-        (state.compareDiffOnly && !it.different ? ' style="display:none"' : '') + '>' +
+      h += '<div class="proof-card' + (simT ? ' sim-' + simT : '') + (isReviewed ? ' reviewed' : '') + '" data-id="' + esc(it.id) + '" data-diff="' + (lowSim ? '1' : '0') + '"' +
+        (state.compareDiffOnly && !lowSim ? ' style="display:none"' : '') + '>' +
         '<div class="proof-head"><span class="time">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) + '</span>' +
         '<span class="tag">#' + esc(it.id) + '</span>' +
-        '<span class="tag' + (it.different ? ' red' : ' green') + '">相似度 ' + esc(sim) + (it.different ? ' · 低相似度' : '') + '</span>' +
+        '<span class="tag ' + (simT || '') + '">相似度 ' + esc(sim) + (simT === 'red' ? ' · 低相似度' : (simT === 'yellow' ? ' · 疑似类似' : '')) + '</span>' +
         (isReviewed ? '<span class="tag green">已确认</span>' : '') +
         '<button type="button" class="listen-btn" data-proof-listen-id="' + esc(it.id) + '" data-proof-listen-start="' + esc(it.start) + '" data-proof-listen-end="' + esc(it.end) + '">▶ 试听此段</button></div>' +
         '<div class="proof-sides">' +
