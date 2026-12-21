@@ -13,10 +13,9 @@
 
 1. 双击项目根目录的 **启动软件.cmd**（或 start.bat）。
 2. 会自动打开 http://127.0.0.1:8787 （端口被占用时自动换一个）。
-3. 三种入口任选：
-   - 把整个文件夹拖到绿色区域（浏览器会上传到本机 data/uploads）；
-   - 点“选择文件夹”；
-   - 在“本机文件夹路径”里填路径（例如 I:\某个音声作品），点“扫描并开始”：直接读原文件，不复制。
+3. 两种入口任选：
+   - 把整个文件夹拖到绿色区域（浏览器会上传到本机 data/uploads；桌面版直接读原文件）；
+   - 点“选择文件夹”。
 4. 设置里已经填好 DeepSeek Key 和 ASR 环境。ASR 运行环境、模型与 ffmpeg 已收进本软件目录（`asr_runtime\`、`models\`、`tools\`），不再引用 `D:\pyvideotrans`；整个软件文件夹可一起复制到别的盘/电脑。
 5. 也可以直接双击根目录的 AudioStoryStudio.exe（0.3.0 打包版，见下文“exe 版”）。
 6. 如果不想要浏览器 / 本地端口，用根目录的 **AudioStoryStudioDesktop.exe**（独立窗口桌面版，见下文）。
@@ -176,7 +175,7 @@
 - AudioStoryStudioDesktop.exe 是真正的桌面窗口版：双击后弹出一个应用窗口（窗口模式、没有黑控制台），不打开浏览器，不监听 8787 或任何端口。
   窗口用 pywebview（Edge WebView2，Windows 自带运行时）渲染，HTML/CSS/JS 已内联；所有业务调用经
   window.pywebview.api → DesktopApi.http_request → FastAPI TestClient（ASGI 进程内调用），没有本地 HTTP 接口。
-- 使用差异：选文件夹走系统文件夹对话框（点击绿色区域、“选择文件夹”或“浏览…”都会弹），选完直接扫描本机路径，不复制文件。
+- 使用差异：选文件夹走系统文件夹对话框（点击绿色区域或“选择文件夹”都会弹），选完直接扫描本机路径，不复制文件。
   桌面版也支持把单个音频、多个音频或文件夹拖到窗口任意位置（不只是拖拽区；pywebview 的 WebView2 DOM drop 事件会给出真实路径，直接按 `paths` 建批次）；也可点“选择音频文件”。diagnostics：`data/drop_debug.log` 会记录 drop 事件里的文件名/路径。
   其余设置、批次选项、冲突中文对照、裁决、继续处理、日志、下载等与网页版一致。
 - 桌面版“▶ 试听此段”：点击后由进程内 bridge 用 ffmpeg 从原音频截取该冲突前后少量缓冲的
