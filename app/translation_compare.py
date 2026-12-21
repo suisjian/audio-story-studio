@@ -60,6 +60,26 @@ def set_choice(item: dict[str, Any], choice: str, custom_text: str | None = None
     return text
 
 
+def auto_accept_unreviewed(compare: dict[str, Any]) -> int:
+    """Accept the LEFT-hand text (the main ASR's original + its text translation)
+    for every item the user has not reviewed.  Returns how many were filled in.
+    Items with an empty left translation are left unreviewed."""
+    filled = 0
+    for it in compare.get('items') or []:
+        if it.get('reviewed'):
+            continue
+        text = str(it.get('translated') or '').strip()
+        if not text:
+            continue
+        it['final_text'] = text
+        it['final_source'] = 'translated'
+        it['reviewed'] = True
+        filled += 1
+    if filled:
+        refresh_stats(compare)
+    return filled
+
+
 def refresh_stats(compare: dict[str, Any]) -> dict[str, Any]:
     items = compare.get('items') or []
     st = compare.setdefault('stats', {})

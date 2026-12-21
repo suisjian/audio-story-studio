@@ -74,5 +74,23 @@ class WriteFinalTests(unittest.TestCase):
                 tc.write_final_translation(gd, 1, 'x')
 
 
+class AutoAcceptTests(unittest.TestCase):
+    def test_unreviewed_use_left_text_and_keep_existing_choices(self):
+        compare = {'items': [
+            {'id': 1, 'translated': '左侧1', 'chickenrice': '右1'},
+            {'id': 2, 'translated': '左侧2', 'chickenrice': '右2', 'reviewed': True,
+             'final_source': 'chickenrice', 'final_text': '右2'},
+            {'id': 3, 'translated': '', 'chickenrice': '右3'},
+        ]}
+        n = tc.auto_accept_unreviewed(compare)
+        self.assertEqual(n, 1)
+        self.assertEqual(compare['items'][0]['final_text'], '左侧1')
+        self.assertEqual(compare['items'][0]['final_source'], 'translated')
+        self.assertTrue(compare['items'][0]['reviewed'])
+        self.assertEqual(compare['items'][1]['final_source'], 'chickenrice')
+        self.assertFalse(compare['items'][2].get('reviewed', False))
+        self.assertEqual(compare['stats']['reviewed'], 2)
+
+
 if __name__ == '__main__':
     unittest.main()

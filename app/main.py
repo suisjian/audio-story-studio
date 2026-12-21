@@ -663,16 +663,37 @@ def end_batch(bid: str):
     b = store.get(bid)
     if b is None:
         raise HTTPException(404, '批次不存在')
-    if pipeline.is_running(bid):
+    _was_running = pipeline.is_running(bid)
+    if _was_running:
         pipeline.request_cancel(bid)
+    # On a finished batch the user may have proofread only SOME translation-level
+    # compare items.  Ending accepts the default for every still-unreviewed item:
+    # the text translation of the MAIN ASR original (the left-hand card) becomes
+    # the final subtitle text.  Items already reviewed keep the user's choice.
+    auto_accepted = 0
+    if not _was_running:
+        for _g in b.get('groups', []):
+            _gd = store.group_dir(bid, str(_g.get('id') or ''))
+            _cp = _gd / 'translation_compare.json'
+            if not _cp.exists():
+                continue
+            try:
+                _cmp = json.loads(_cp.read_text(encoding='utf-8'))
+                _n = translation_compare.auto_accept_unreviewed(_cmp)
+                if _n:
+                    _cp.write_text(json.dumps(_cmp, ensure_ascii=False, indent=2), encoding='utf-8')
+                    auto_accepted += _n
+            except Exception:
+                continue
     b['manual_ended'] = True
     b['status'] = 'ended'
     b['error'] = None
-    b['notice'] = '已手动结束任务：保留已完成的结果；失败/未处理部分不再自动继续。如需补跑可点「继续处理」。'
+    b['notice'] = ('已手动结束任务：保留已完成的结果；失败/未处理部分不再自动继续。如需补跑可点「继续处理」。'
+                   + (f' 字幕校对中未确认的 {auto_accepted} 条已自动沿用主 ASR 的译文（左侧）。' if auto_accepted else ''))
     b['progress'] = {'phase': 'ended', 'done': 0, 'total': 0, 'message': b['notice']}
-    store.log(bid, '用户手动结束任务')
+    store.log(bid, '用户手动结束任务' + (f'；自动沿用主 ASR 译文 {auto_accepted} 条' if auto_accepted else ''))
     store.save(b)
-    return {'ok': True, 'status': 'ended'}
+    return {'ok': True, 'status': 'ended', 'auto_accepted': auto_accepted}
 
 
 @app.post('/api/batches/{bid}/cancel')

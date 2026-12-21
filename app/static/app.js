@@ -1803,10 +1803,10 @@
     });
     byId('btnEnd').addEventListener('click', async function () {
       if (!state.currentId) return;
-      if (!confirm('结束任务将保留已完成的结果，失败/未处理部分不再自动继续。确定结束？')) return;
+      if (!confirm('结束任务将保留已完成的结果；字幕校对中还没确认的条目，会自动沿用主 ASR 的译文（左侧）作为最终字幕。确定结束？')) return;
       try {
-        await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/end', {});
-        toast('任务已结束');
+        var er = await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/end', {});
+        toast(er.auto_accepted ? ('任务已结束：' + er.auto_accepted + ' 条未确认字幕已自动沿用主 ASR 译文（左侧）。') : '任务已结束');
         await loadBatches(); await refreshCurrent();
       } catch (e) { toast('结束失败：' + e.message); }
     });
