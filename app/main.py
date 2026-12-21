@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import asr_models, config, dedupe, maintenance, pipeline, translation_cache, vram
+from . import asr_models, config, dedupe, maintenance, pipeline, translation_cache, translation_compare, vram
 from .consensus import apply_engine_to_conflicts, public_conflicts, resolve_unit, write_consensus_files
 from .subtitle_export import export_group_subtitles
 from .store import atomic_write_json, store
@@ -747,6 +747,47 @@ def resolve_conflict(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
     store.log(bid, f'{gid}: 人工裁决 {unit_id} -> {u.get("final_source")}')
     store.save(b)
     return {'ok': True, 'unit': u, 'stats': c.get('stats'), 'needs_reprocess': True}
+
+
+@app.post('/api/batches/{bid}/groups/{gid}/translation-compare/resolve')
+def resolve_translation_compare(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
+    """Choose the final subtitle text for one translation-level proofreading card."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '批次正在处理，等完成后才能修改译文选择')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    gd = store.group_dir(bid, gid)
+    cp = gd / 'translation_compare.json'
+    if not cp.exists():
+        raise HTTPException(400, '还没有字幕校对对照结果')
+    compare = json.loads(cp.read_text(encoding='utf-8'))
+    item = translation_compare.find_item(compare, payload.get('item_id', payload.get('id')))
+    if item is None:
+        raise HTTPException(404, '字幕条目不存在')
+    try:
+        final_text = translation_compare.set_choice(item, str(payload.get('choice') or ''), payload.get('text'))
+        translation_compare.write_final_translation(gd, item.get('id'), final_text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    translation_compare.refresh_stats(compare)
+    cp.write_text(json.dumps(compare, ensure_ascii=False, indent=2), encoding='utf-8')
+    # The story summary was built from the old text — mark it for a redo.
+    g.setdefault('stages', {}).pop('summary', None)
+    try:
+        export_group_subtitles(gd, b, g)
+    except Exception:
+        pass
+    b['status'] = 'partial'
+    b['notice'] = '已保存译文选择，最终中文字幕已更新。请点击“继续处理”重新生成故事总结。'
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
+    b['stats']['done'] = sum(1 for x in b.get('groups', []) if x.get('status') == 'done')
+    store.log(bid, f'{gid}: 译文选择 #{item.get("id")} -> {item.get("final_source")}')
+    store.save(b)
+    return {'ok': True, 'item': item, 'stats': compare.get('stats'), 'needs_reprocess': True}
 
 
 @app.post('/api/batches/{bid}/groups/{gid}/apply-asr')

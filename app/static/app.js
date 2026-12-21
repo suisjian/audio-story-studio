@@ -16,6 +16,7 @@
     optionsDirty: false,
     compareDiffOnly: false,
     audioStopAt: 0,
+    proofStopAt: 0,
     clipCache: {},
     docOutput: null,
     docEngine: ''
@@ -703,6 +704,14 @@
     return h;
   }
 
+  function proofSourceLabel(s) {
+    if (s === 'translated') return '左侧文本译文';
+    if (s === 'chickenrice') return '右侧海南鸡饭直译';
+    if (s === 'custom') return '自定义文本';
+    if (s === 'dropped') return '已丢弃（不写入字幕）';
+    return '未确认';
+  }
+
   function translationCompareHtml(d) {
     var cmp = d.translation_compare;
     if (!cmp || !cmp.items) return '';
@@ -716,19 +725,35 @@
     h += '<div class="hint">左右两方各按“上面：原文卡片、下面：翻译卡片”展示：<br>' +
       '• <b>左侧 · ' + esc(origLabel) + '</b>：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = ' + esc(trLabel) + ' 的中文翻译。<br>' +
       '• <b>右侧 · ' + esc(crLabel) + '</b>：<b>此模型不生成原文</b>，上方原文卡片保留为提示；下面的翻译卡片 = 它直接输出的中文直译。<br>' +
-      '⚠ 相似度仅供校对参考（低于 ' + Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度）。</div>';
+      '⚠ 相似度低于 ' + Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度；点「▶ 试听此段」听原音核对。' +
+      '确认后点「采用左侧译文 / 采用右侧直译」或输入自定义文本（也可丢弃这条），会立即更新最终中文字幕；保存后请点“继续处理”重新生成故事总结。</div>';
     var st = cmp.stats || {};
+    var reviewedCount = 0, unresolvedCount = 0;
+    for (var ri = 0; ri < items.length; ri++) {
+      if (items[ri].reviewed) reviewedCount++;
+      else if (items[ri].different) unresolvedCount++;
+    }
     h += '<div class="proof-toolbar"><b>' + esc(items.length) + '</b> 条字幕 · 低相似度 <b>' + esc(st.low_similarity || 0) +
-      '</b> 条 <label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异</label></div>';
+      '</b> 条 · 已确认 <b>' + esc(reviewedCount) + '</b> 条 · 未确认低相似度 <b>' + esc(unresolvedCount) + '</b> 条 ' +
+      '<label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异</label></div>';
+    var desktopProof = !!window.__DESKTOP__;
+    var proofAudioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';
+    h += '<div class="proof-audio"><audio id="proofAudio" controls preload="' + (desktopProof ? 'none' : 'metadata') + '"' +
+      (desktopProof ? '' : ' src="' + esc(proofAudioUrl) + '"') + '></audio>' +
+      '<div id="proofAudioStatus" class="hint">' + (desktopProof ? '点任意条目的「▶ 试听此段」截取该段音频（含前后少量缓冲）。' : '点任意条目的「▶ 试听此段」跳到该段，到段尾自动暂停。') + '</div></div>';
     h += '<div class="proof-list">';
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
       var sim = it.similarity == null ? '—' : (Math.round(Number(it.similarity) * 100) + '%');
-      h += '<div class="proof-card' + (it.different ? ' diff' : '') + '" data-id="' + esc(it.id) + '" data-diff="' + (it.different ? '1' : '0') + '"' +
+      var fs = it.final_source || '';
+      var isReviewed = !!it.reviewed;
+      h += '<div class="proof-card' + (it.different ? ' diff' : '') + (isReviewed ? ' reviewed' : '') + '" data-id="' + esc(it.id) + '" data-diff="' + (it.different ? '1' : '0') + '"' +
         (state.compareDiffOnly && !it.different ? ' style="display:none"' : '') + '>' +
         '<div class="proof-head"><span class="time">' + esc(fmtTimestamp(it.start)) + ' – ' + esc(fmtTimestamp(it.end)) + '</span>' +
         '<span class="tag">#' + esc(it.id) + '</span>' +
-        '<span class="tag' + (it.different ? ' red' : ' green') + '">相似度 ' + esc(sim) + (it.different ? ' · 低相似度' : '') + '</span></div>' +
+        '<span class="tag' + (it.different ? ' red' : ' green') + '">相似度 ' + esc(sim) + (it.different ? ' · 低相似度' : '') + '</span>' +
+        (isReviewed ? '<span class="tag green">已确认</span>' : '') +
+        '<button type="button" class="listen-btn" data-proof-listen-id="' + esc(it.id) + '" data-proof-listen-start="' + esc(it.start) + '" data-proof-listen-end="' + esc(it.end) + '">▶ 试听此段</button></div>' +
         '<div class="proof-sides">' +
           '<div class="proof-side asr">' +
             '<div class="proof-side-title">' + esc(origLabel) + '</div>' +
@@ -741,6 +766,14 @@
             '<div class="proof-block translated"><div class="proof-label">翻译</div><div class="proof-text">' + esc(it.chickenrice || '（空）') + '</div></div>' +
           '</div>' +
         '</div>' +
+        '<div class="proof-actions">' +
+          '<button type="button" class="btn tiny proof-choose' + (fs === 'translated' ? ' chosen' : '') + '" data-proof-choice="translated" data-proof-id="' + esc(it.id) + '">采用左侧译文</button>' +
+          '<button type="button" class="btn tiny proof-choose' + (fs === 'chickenrice' ? ' chosen' : '') + '" data-proof-choice="chickenrice" data-proof-id="' + esc(it.id) + '">采用右侧直译</button>' +
+          '<input type="text" class="proof-custom-input" placeholder="或输入你确认后的中文…" value="' + esc(fs === 'custom' ? (it.final_text || '') : '') + '">' +
+          '<button type="button" class="btn tiny proof-choose" data-proof-choice="custom" data-proof-id="' + esc(it.id) + '">用自定义文本</button>' +
+          '<button type="button" class="btn tiny ghost" data-proof-choice="drop" data-proof-id="' + esc(it.id) + '">丢弃这条</button>' +
+        '</div>' +
+        (isReviewed ? '<div class="proof-final">已确认采用：' + esc(proofSourceLabel(fs)) + ' · 最终字幕：' + esc(it.final_text || '（空，不写入字幕）') + '</div>' : '') +
       '</div>';
     }
     h += '</div></div>';
@@ -752,16 +785,26 @@
     // Capture in-progress edits + scroll before rebuilding, so periodic polling
     // re-renders do not wipe what the user is typing in conflict custom inputs.
     var prevCustom = {};
+    var prevProofCustom = {};
     var prevScroll = el.scrollTop;
     var focusUnit = null, selA = null, selB = null;
     var ae = document.activeElement;
+    var proofFocusId = null, pselA = null, pselB = null;
     if (ae && el.contains(ae) && ae.classList && ae.classList.contains('custom-input')) {
       var pci = ae.closest('.conflict-item');
       if (pci) { focusUnit = pci.dataset.unit; selA = ae.selectionStart; selB = ae.selectionEnd; }
     }
+    if (ae && el.contains(ae) && ae.classList && ae.classList.contains('proof-custom-input')) {
+      var pf = ae.closest('.proof-card');
+      if (pf) { proofFocusId = pf.dataset.id; pselA = ae.selectionStart; pselB = ae.selectionEnd; }
+    }
     Array.prototype.forEach.call(el.querySelectorAll('.conflict-item'), function (ci) {
       var inp = ci.querySelector('.custom-input');
       if (inp) prevCustom[ci.dataset.unit] = inp.value;
+    });
+    Array.prototype.forEach.call(el.querySelectorAll('.proof-card'), function (pc) {
+      var pinp = pc.querySelector('.proof-custom-input');
+      if (pinp && pinp.value) prevProofCustom[pc.dataset.id] = pinp.value;
     });
     if (!state.detail) {
       el.innerHTML = '<div class="empty">选择左侧的音频查看字幕、冲突与故事总结。</div>';
@@ -838,6 +881,34 @@
         var finp = fci.querySelector('.custom-input');
         if (finp) { finp.focus(); try { finp.setSelectionRange(selA, selB); } catch (e) {} }
       }
+    }
+    Object.keys(prevProofCustom).forEach(function (id) {
+      var pc = el.querySelector('.proof-card[data-id="' + id + '"]');
+      if (!pc) return;
+      var pinp = pc.querySelector('.proof-custom-input');
+      if (pinp && !pinp.value) pinp.value = prevProofCustom[id];
+    });
+    if (proofFocusId) {
+      var fpc = el.querySelector('.proof-card[data-id="' + proofFocusId + '"]');
+      if (fpc) {
+        var fpinp = fpc.querySelector('.proof-custom-input');
+        if (fpinp) { fpinp.focus(); try { fpinp.setSelectionRange(pselA, pselB); } catch (e) {} }
+      }
+    }
+    var pa = byId('proofAudio');
+    if (pa) {
+      pa.addEventListener('timeupdate', function () {
+        if (state.proofStopAt && pa.currentTime >= state.proofStopAt - 0.03) {
+          pa.pause();
+          state.proofStopAt = 0;
+          var pst = byId('proofAudioStatus');
+          if (pst) pst.textContent = '本段试听结束，可以继续选择候选或再次试听。';
+        }
+      });
+      pa.addEventListener('ended', function () {
+        var pst = byId('proofAudioStatus');
+        if (pst) pst.textContent = '本段试听结束，可以继续选择候选或再次试听。';
+      });
     }
     var ca = byId('conflictAudio');
     if (ca) {
@@ -1378,6 +1449,63 @@
     } catch (e) { toast('保存失败：' + e.message); }
   }
 
+  async function resolveProofChoice(itemId, choice, btnEl) {
+    var text = '';
+    if (choice === 'custom') {
+      var card = btnEl ? btnEl.closest('.proof-card') : null;
+      var inp = card ? card.querySelector('.proof-custom-input') : null;
+      text = inp ? (inp.value || '').trim() : '';
+      if (!text) { toast('请先输入自定义文本。'); return; }
+    }
+    try {
+      await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/translation-compare/resolve',
+        {item_id: itemId, choice: choice, text: text});
+      toast('已保存译文选择，最终中文字幕已更新。请点击“继续处理”重新生成故事总结。');
+      await refreshCurrent();
+      await fetchGroupDetail(state.selectedGid);
+    } catch (e) { toast('保存译文选择失败：' + e.message); }
+  }
+
+  async function playProofRange(itemId, start, end) {
+    var a = byId('proofAudio');
+    if (!a) { toast('没有找到试听播放器，请刷新页面。'); return; }
+    var stt = byId('proofAudioStatus');
+    var s0 = Math.max(0, (Number(start) || 0) - 0.3);
+    var e0 = (Number(end) || 0) + 0.5;
+    if (window.__DESKTOP__) {
+      var key = 'proof|' + state.currentId + '|' + state.selectedGid + '|' + itemId;
+      state.clipCache = state.clipCache || {};
+      var clip = state.clipCache[key];
+      try {
+        if (!clip) {
+          if (stt) stt.textContent = '正在从原音频截取这一段…';
+          clip = await window.pywebview.api.translation_compare_audio_clip(state.currentId, state.selectedGid, itemId);
+          if (!clip || !clip.ok) throw new Error((clip && clip.error) || '截取失败');
+          state.clipCache[key] = clip;
+        }
+        state.proofStopAt = 0;
+        a.src = clip.dataUrl;
+        if (stt) stt.textContent = '正在试听 ' + fmtTimestamp(clip.start) + ' – ' + fmtTimestamp(clip.end) + '（含前后少量缓冲）';
+        try { a.currentTime = 0; } catch (e) {}
+        var pr = a.play();
+        if (pr && pr.catch) pr.catch(function (err) { toast('播放失败：' + err.message); });
+      } catch (err) {
+        if (stt) stt.textContent = '无法载入这一段：' + err.message;
+        toast('载入音频片段失败：' + err.message);
+      }
+      return;
+    }
+    state.proofStopAt = e0;
+    if (stt) stt.textContent = '正在试听 ' + fmtTimestamp(s0) + ' – ' + fmtTimestamp(e0) + '（到段尾自动暂停）';
+    var go = function () {
+      try { a.currentTime = s0; } catch (e) {}
+      var p = a.play();
+      if (p && p.catch) p.catch(function (err) { toast('播放失败：' + err.message); });
+    };
+    if (a.readyState >= 1) go();
+    else { a.addEventListener('loadedmetadata', go, {once: true}); a.load(); }
+  }
+
   async function applyAllAsr(engine) {
     if (!state.currentId || !state.selectedGid) return;
     var label = ENGINE_LABEL[engine] || engine;
@@ -1610,6 +1738,10 @@
       var ab = e.target.closest('[data-apply-engine]');
       if (ab) { applyAllAsr(ab.dataset.applyEngine); return; }
       if (e.target.closest('#btnExportSubtitles')) { exportGroupSubtitles(); return; }
+      var pch = e.target.closest('[data-proof-choice]');
+      if (pch) { resolveProofChoice(pch.dataset.proofId, pch.dataset.proofChoice, pch); return; }
+      var plb = e.target.closest('[data-proof-listen-id]');
+      if (plb) { playProofRange(plb.dataset.proofListenId, plb.dataset.proofListenStart, plb.dataset.proofListenEnd); return; }
       var lb = e.target.closest('[data-listen-start]');
       if (lb) { var ci = lb.closest('.conflict-item'); playConflictRange(lb.dataset.listenStart, lb.dataset.listenEnd, ci ? ci.dataset.unit : ''); return; }
       var b = e.target.closest('[data-resolve-choice]');

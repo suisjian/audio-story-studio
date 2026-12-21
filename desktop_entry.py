@@ -197,6 +197,53 @@ class DesktopApi:
         except Exception as e:
             return {'ok': False, 'error': str(e)}
 
+    def translation_compare_audio_clip(self, bid: str, gid: str, item_id: str) -> dict[str, Any]:
+        """Cut a small 16 kHz mono mp3 for one translation-compare cue (audition)."""
+        try:
+            from app import config
+            from app.store import store
+            b = store.get(bid)
+            if b is None:
+                return {'ok': False, 'error': '批次不存在'}
+            g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+            if g is None:
+                return {'ok': False, 'error': '音频组不存在'}
+            gd = store.group_dir(bid, gid)
+            cp = gd / 'translation_compare.json'
+            c = json.loads(cp.read_text(encoding='utf-8'))
+            u = next((x for x in c.get('items', []) if str(x.get('id')) == str(item_id)), None)
+            if u is None:
+                return {'ok': False, 'error': '字幕条目不存在'}
+            path = str(g.get('representative', {}).get('path') or '')
+            duration = float(g.get('representative', {}).get('duration') or 0)
+            ffmpeg = str(config.load_settings().get('ffmpeg_path') or '')
+            start = max(0.0, float(u.get('start', 0.0) or 0.0) - 0.3)
+            end = float(u.get('end', start) or start) + 0.5
+            if duration > 0:
+                end = min(duration, end)
+            if end <= start:
+                end = start + 1.5
+            cap_applied = False
+            if end - start > 300.0:
+                end = start + 300.0
+                cap_applied = True
+            key = '%s|%s|tc|%s|%.3f|%.3f' % (bid, gid, item_id, start, end)
+            if key in self._clip_cache:
+                return self._clip_cache[key]
+            cmd = [ffmpeg, '-v', 'error', '-nostdin', '-ss', '%.3f' % start, '-i', path,
+                   '-t', '%.3f' % (end - start), '-vn', '-ac', '1', '-ar', '16000',
+                   '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'mp3', '-']
+            cp2 = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 timeout=180, creationflags=0x08000000 if os.name == 'nt' else 0)
+            if cp2.returncode != 0 or len(cp2.stdout) < 100:
+                return {'ok': False, 'error': (cp2.stderr or b'').decode('utf-8', 'replace')[-300:] or 'ffmpeg 截取失败'}
+            data_url = 'data:audio/mpeg;base64,' + base64.b64encode(cp2.stdout).decode('ascii')
+            out = {'ok': True, 'dataUrl': data_url, 'start': round(start, 3), 'end': round(end, 3),
+                   'confidence': 'segment', 'clipped': cap_applied}
+            self._clip_cache[key] = out
+            return out
+        except Exception as e:
+            return {'ok': False, 'error': str(e)}
 
 def build_desktop_html() -> str:
     """Inline index.html + style.css + app.js so the window needs no HTTP server."""
