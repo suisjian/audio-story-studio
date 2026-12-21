@@ -89,5 +89,25 @@ class SubtitleExportTests(unittest.TestCase):
             self.assertEqual((base / '第二话' / ARCHIVE_DIRNAME).is_dir(), True)
 
 
+    def test_files_batch_exports_only_own_group_audio(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            a1 = base / '01.wav'; a2 = base / '02.wav'
+            a1.write_bytes(b'x'); a2.write_bytes(b'y')
+            g1 = base / 'g1'; g2 = base / 'g2'
+            g1.mkdir(); g2.mkdir()
+            (g1 / 'translated.srt').write_text('A', encoding='utf-8')
+            (g2 / 'translated.srt').write_text('B', encoding='utf-8')
+            # kind='files': file_paths lists ALL batch files; export must still only
+            # touch this group's own audio (regression: the last export overwrote all)
+            batch = {'source': str(base), 'kind': 'files', 'file_paths': [str(a1), str(a2)]}
+            gr1 = {'id': 'g001', 'members': [{'rel': '01.wav'}], 'representative': {'rel': '01.wav', 'path': str(a1), 'duration': 1}}
+            gr2 = {'id': 'g002', 'members': [{'rel': '02.wav'}], 'representative': {'rel': '02.wav', 'path': str(a2), 'duration': 1}}
+            export_group_subtitles(g1, batch, gr1)
+            export_group_subtitles(g2, batch, gr2)
+            self.assertEqual((base / '01.zh.srt').read_text(encoding='utf-8'), 'A')
+            self.assertEqual((base / '02.zh.srt').read_text(encoding='utf-8'), 'B')
+
+
 if __name__ == '__main__':
     unittest.main()

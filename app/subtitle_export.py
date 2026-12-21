@@ -51,9 +51,11 @@ def _audio_paths(batch: dict[str, Any], group: dict[str, Any]) -> list[Path]:
             rel = str(m.get('rel') or '')
             if rel:
                 add(base / rel)
-    for x in batch.get('file_paths') or []:
-        if x:
-            add(Path(str(x)))
+    # NOTE: do NOT add batch['file_paths'] here — those are ALL files of the
+    # batch, so a 'files' batch would write every group's zh.srt onto every
+    # audio (the last exported group's translation overwrites all others).
+    # Group members are resolved through source + rel above (rel may also be an
+    # absolute path when the batch spans drives).
     rep = group.get('representative') or {}
     if rep.get('path'):
         add(Path(str(rep['path'])))
