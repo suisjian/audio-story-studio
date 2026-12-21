@@ -726,7 +726,7 @@
       '• <b>左侧 · ' + esc(origLabel) + '</b>：原文卡片 = ASR 识别的日文原文字幕；翻译卡片 = ' + esc(trLabel) + ' 的中文翻译。<br>' +
       '• <b>右侧 · ' + esc(crLabel) + '</b>：<b>此模型不生成原文</b>，上方原文卡片保留为提示；下面的翻译卡片 = 它直接输出的中文直译。<br>' +
       '⚠ 相似度低于 ' + Math.round((Number(cmp.threshold) || 0.5) * 100) + '% 标为低相似度；点「▶ 试听此段」听原音核对。' +
-      '确认后点「采用左侧译文 / 采用右侧直译」或输入自定义文本（也可丢弃这条），会立即更新最终中文字幕；保存后请点“继续处理”重新生成故事总结。</div>';
+      '确认后直接点左侧或右侧的译文（整块可点）即可采用，也可在下方输入自定义文本或丢弃这条；会立即更新最终中文字幕，保存后请点“继续处理”重新生成故事总结。</div>';
     var st = cmp.stats || {};
     var reviewedCount = 0, unresolvedCount = 0;
     for (var ri = 0; ri < items.length; ri++) {
@@ -755,20 +755,18 @@
         (isReviewed ? '<span class="tag green">已确认</span>' : '') +
         '<button type="button" class="listen-btn" data-proof-listen-id="' + esc(it.id) + '" data-proof-listen-start="' + esc(it.start) + '" data-proof-listen-end="' + esc(it.end) + '">▶ 试听此段</button></div>' +
         '<div class="proof-sides">' +
-          '<div class="proof-side asr">' +
-            '<div class="proof-side-title">' + esc(origLabel) + '</div>' +
+          '<div class="proof-side asr' + (fs === 'translated' ? ' chosen' : '') + '" role="button" tabindex="0" data-proof-choice="translated" data-proof-id="' + esc(it.id) + '" title="点击左侧译文采用它">' +
+            '<div class="proof-side-title">' + esc(origLabel) + (fs === 'translated' ? ' <span class="tag green">已采用</span>' : '') + '</div>' +
             '<div class="proof-block original"><div class="proof-label">原文</div><div class="proof-text">' + esc(it.original || '（空）') + '</div></div>' +
             '<div class="proof-block translated"><div class="proof-label">翻译 <span class="proof-provider">' + esc(trLabel) + '</span></div><div class="proof-text">' + esc(it.translated || '（空）') + '</div></div>' +
           '</div>' +
-          '<div class="proof-side chickenrice">' +
-            '<div class="proof-side-title">' + esc(crLabel) + '</div>' +
+          '<div class="proof-side chickenrice' + (fs === 'chickenrice' ? ' chosen' : '') + '" role="button" tabindex="0" data-proof-choice="chickenrice" data-proof-id="' + esc(it.id) + '" title="点击右侧海南鸡饭直译采用它">' +
+            '<div class="proof-side-title">' + esc(crLabel) + (fs === 'chickenrice' ? ' <span class="tag green">已采用</span>' : '') + '</div>' +
             '<div class="proof-block original placeholder"><div class="proof-label">原文</div><div class="proof-text">此模型不生成原文（仅输出中文直译）</div></div>' +
             '<div class="proof-block translated"><div class="proof-label">翻译</div><div class="proof-text">' + esc(it.chickenrice || '（空）') + '</div></div>' +
           '</div>' +
         '</div>' +
         '<div class="proof-actions">' +
-          '<button type="button" class="btn tiny proof-choose' + (fs === 'translated' ? ' chosen' : '') + '" data-proof-choice="translated" data-proof-id="' + esc(it.id) + '">采用左侧译文</button>' +
-          '<button type="button" class="btn tiny proof-choose' + (fs === 'chickenrice' ? ' chosen' : '') + '" data-proof-choice="chickenrice" data-proof-id="' + esc(it.id) + '">采用右侧直译</button>' +
           '<input type="text" class="proof-custom-input" placeholder="或输入你确认后的中文…" value="' + esc(fs === 'custom' ? (it.final_text || '') : '') + '">' +
           '<button type="button" class="btn tiny proof-choose" data-proof-choice="custom" data-proof-id="' + esc(it.id) + '">用自定义文本</button>' +
           '<button type="button" class="btn tiny ghost" data-proof-choice="drop" data-proof-id="' + esc(it.id) + '">丢弃这条</button>' +
@@ -787,6 +785,12 @@
     var prevCustom = {};
     var prevProofCustom = {};
     var prevScroll = el.scrollTop;
+    var prevScrolls = {};
+    ['proof-list', 'conflict-list'].forEach(function (cn) {
+      var sn = el.querySelector('.' + cn);
+      if (sn) prevScrolls[cn] = sn.scrollTop;
+    });
+    var prevWindowScroll = (window.scrollY || document.documentElement.scrollTop || 0);
     var focusUnit = null, selA = null, selB = null;
     var ae = document.activeElement;
     var proofFocusId = null, pselA = null, pselB = null;
@@ -869,6 +873,14 @@
     }
     el.innerHTML = h;
     el.scrollTop = prevScroll;
+    Object.keys(prevScrolls).forEach(function (cn) {
+      var sn = el.querySelector('.' + cn);
+      if (sn) sn.scrollTop = prevScrolls[cn];
+    });
+    if ((window.scrollY || document.documentElement.scrollTop || 0) !== prevWindowScroll) {
+      try { window.scrollTo({top: prevWindowScroll, left: 0, behavior: 'instant'}); }
+      catch (e) { window.scrollTo(0, prevWindowScroll); }
+    }
     Object.keys(prevCustom).forEach(function (u) {
       var ci = el.querySelector('.conflict-item[data-unit="' + u + '"]');
       if (!ci) return;
@@ -1755,6 +1767,13 @@
       state.compareDiffOnly = !!e.target.checked;
       var cards = byId('groupDetail').querySelectorAll('#translationCompare .proof-card');
       for (var i = 0; i < cards.length; i++) cards[i].style.display = (state.compareDiffOnly && cards[i].dataset.diff !== '1') ? 'none' : '';
+    });
+    byId('groupDetail').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var pe = (e.target && e.target.closest) ? e.target.closest('[data-proof-choice][role="button"]') : null;
+      if (!pe) return;
+      e.preventDefault();
+      resolveProofChoice(pe.dataset.proofId, pe.dataset.proofChoice, pe);
     });
     byId('btnProcess').addEventListener('click', async function () {
       try {
