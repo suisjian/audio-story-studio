@@ -195,7 +195,10 @@
     return '<div class="group-card' + (active ? ' active' : '') + '" data-gid="' + esc(g.id) + '">' +
       '<div class="gc-title">' + esc(title) + '</div>' +
       '<div class="gc-path">' + esc(rep.rel || '') + '</div>' +
-      '<div class="gc-tags">' + tags + '</div>' + stageChips(g) + '</div>';
+      '<div class="gc-tags">' + tags + '</div>' + stageChips(g) +
+      '<label class="gc-skip" title="勾选后，点击「继续处理」时这一次不重新生成这一篇的故事总结（只对本次生效）">' +
+      '<input type="checkbox" data-skip-summary-gid="' + esc(g.id) + '"' + (g.skip_summary ? ' checked' : '') + '> 本次跳过总结</label>' +
+      '</div>';
   }
 
   function renderBatchList() {
@@ -1758,8 +1761,21 @@
       if (c) selectBatch(c.dataset.batchId, true).catch(function (err) { toast('读取批次失败：' + err.message); });
     });
     byId('groupList').addEventListener('click', function (e) {
+      if (e.target.closest('.gc-skip')) return;
       var c = e.target.closest('.group-card');
       if (c) selectGroup(c.dataset.gid);
+    });
+    byId('groupList').addEventListener('change', async function (e) {
+      var cb = e.target.closest('input[data-skip-summary-gid]');
+      if (!cb) return;
+      try {
+        await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(cb.dataset.skipSummaryGid) + '/skip-summary',
+          {skip: !!cb.checked});
+        var gg = groupById(cb.dataset.skipSummaryGid);
+        if (gg) { if (cb.checked) gg.skip_summary = true; else delete gg.skip_summary; }
+        await loadBatches(); await refreshCurrent();
+        toast(cb.checked ? '已勾选：本次“继续处理”时跳过这一篇的故事总结。' : '已取消：继续处理时会重新生成这一篇的总结。');
+      } catch (err) { toast('设置失败：' + err.message); cb.checked = !cb.checked; }
     });
     byId('groupDetail').addEventListener('click', function (e) {
       var outLink = e.target.closest('a.out-link[data-output]');

@@ -303,6 +303,23 @@ def _mark_group_failed(g: dict[str, Any], message: str) -> None:
     g.setdefault('errors', []).append(message[:2000])
 
 
+def _consume_summary_skips(groups: list[dict[str, Any]]) -> int:
+    """Apply the per-group one-shot 'skip summary this run' flag (set from the
+    left audio list) and clear it so it only affects this run.  Returns how many
+    groups were skipped."""
+    n = 0
+    for g in groups:
+        if not g.get('skip_summary'):
+            continue
+        g.setdefault('stages', {})['summary'] = 'skipped'
+        g.pop('skip_summary', None)
+        if g.get('status') == 'failed':
+            g['status'] = 'pending'
+            g['error'] = None
+        n += 1
+    return n
+
+
 def _process_batch(bid: str) -> None:
     batch = store.get(bid)
     if batch is None:
@@ -950,10 +967,15 @@ def _process_batch(bid: str) -> None:
         return
 
     # -------- Stage 5: summary --------
+    _n_summary_skipped = _consume_summary_skips(groups)
+    if _n_summary_skipped:
+        store.log(bid, f'本次跳过故事总结：{_n_summary_skipped} 篇（用户勾选）')
+        store.save(batch)
+
     def _pending_summary(g: dict[str, Any]) -> bool:
         if g.get('status') == 'failed' or 'consensus' not in g.get('stages', {}):
             return False
-        if g.get('stages', {}).get('summary') == 'done':
+        if g.get('stages', {}).get('summary') in ('done', 'skipped'):
             return False
         if trans_provider != 'none' and g.get('stages', {}).get('translate') != 'done':
             return False
@@ -1011,7 +1033,15 @@ def _process_batch(bid: str) -> None:
             needed.append('translate')
         if do_summary:
             needed.append('summary')
-        if all(g.get('stages', {}).get(k) == 'done' for k in needed):
+        _st = g.get('stages', {})
+        _ok = True
+        for k in needed:
+            v = _st.get(k)
+            if v == 'done' or (k == 'summary' and v == 'skipped'):
+                continue
+            _ok = False
+            break
+        if _ok:
             g['status'] = 'done'
         elif g.get('status') != 'failed':
             g['status'] = 'pending'

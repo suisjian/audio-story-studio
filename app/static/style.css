@@ -390,6 +390,8 @@ main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 44px) 8
 .proof-label { font-size: 11px; font-weight: 700; color: #6b6250; margin-bottom: 3px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .proof-provider { font-weight: 500; color: #7d7666; }
 .proof-text { font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.group-card .gc-skip { display: flex; align-items: center; gap: 4px; margin-top: 5px; font-size: 11.5px; color: #5a5546; cursor: pointer; user-select: none; }
+.group-card .gc-skip input { cursor: pointer; margin: 0; }
 .proof-audio { margin: 6px 0 10px; }
 .proof-audio audio { width: 100%; }
 .proof-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }

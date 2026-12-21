@@ -811,6 +811,28 @@ def resolve_translation_compare(bid: str, gid: str, payload: dict[str, Any] = Bo
     return {'ok': True, 'item': item, 'stats': compare.get('stats'), 'needs_reprocess': True}
 
 
+
+@app.post('/api/batches/{bid}/groups/{gid}/skip-summary')
+def set_group_skip_summary(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
+    """Per-group one-shot flag: skip story summary for this group on the next 继续处理."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '批次正在处理，等完成后才能设置')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    skip = bool(payload.get('skip'))
+    if skip:
+        g['skip_summary'] = True
+    else:
+        g.pop('skip_summary', None)
+    store.log(bid, f'{gid}: ' + ('勾选本次跳过故事总结' if skip else '取消本次跳过故事总结'))
+    store.save(b)
+    return {'ok': True, 'skip_summary': skip}
+
+
 @app.post('/api/batches/{bid}/groups/{gid}/apply-asr')
 def apply_asr_to_group(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
     """Use one ASR engine's text for all reviewable conflicts in this group."""
