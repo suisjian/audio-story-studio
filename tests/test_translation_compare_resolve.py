@@ -92,5 +92,54 @@ class AutoAcceptTests(unittest.TestCase):
         self.assertEqual(compare['stats']['reviewed'], 2)
 
 
+class ApplyAllTests(unittest.TestCase):
+    def _setup(self, gd):
+        items = [{'start': 0, 'end': 2, 'text': '左1', 'original': 'a'},
+                 {'start': 2, 'end': 4, 'text': '左2', 'original': 'b'}]
+        (gd / 'translation.json').write_text(json.dumps({'items': items}, ensure_ascii=False), encoding='utf-8')
+        cmp = {'items': [
+            {'id': 1, 'start': 0, 'end': 2, 'original': 'a', 'translated': '左1', 'chickenrice': '右1', 'different': True},
+            {'id': 2, 'start': 2, 'end': 4, 'original': 'b', 'translated': '左2', 'chickenrice': '右2', 'different': True}]}
+        (gd / 'translation_compare.json').write_text(json.dumps(cmp, ensure_ascii=False), encoding='utf-8')
+
+    def test_apply_all_right(self):
+        with tempfile.TemporaryDirectory() as d:
+            gd = Path(d); self._setup(gd)
+            n = tc.apply_all_and_persist(gd, 'chickenrice')
+            self.assertEqual(n, 2)
+            tr = json.loads((gd / 'translation.json').read_text(encoding='utf-8'))['items']
+            self.assertEqual([x['text'] for x in tr], ['右1', '右2'])
+            self.assertIn('右1', (gd / 'translated.srt').read_text(encoding='utf-8'))
+            c = json.loads((gd / 'translation_compare.json').read_text(encoding='utf-8'))
+            self.assertTrue(all(i['reviewed'] for i in c['items']))
+            self.assertEqual(c['stats']['reviewed'], 2)
+
+    def test_apply_all_left(self):
+        with tempfile.TemporaryDirectory() as d:
+            gd = Path(d); self._setup(gd)
+            n = tc.apply_all_and_persist(gd, 'translated')
+            self.assertEqual(n, 2)
+            tr = json.loads((gd / 'translation.json').read_text(encoding='utf-8'))['items']
+            self.assertEqual([x['text'] for x in tr], ['左1', '左2'])
+
+    def test_apply_all_skips_empty_side(self):
+        with tempfile.TemporaryDirectory() as d:
+            gd = Path(d); self._setup(gd)
+            c = json.loads((gd / 'translation_compare.json').read_text(encoding='utf-8'))
+            c['items'][1]['chickenrice'] = ''
+            (gd / 'translation_compare.json').write_text(json.dumps(c, ensure_ascii=False), encoding='utf-8')
+            n = tc.apply_all_and_persist(gd, 'chickenrice')
+            self.assertEqual(n, 1)
+            c2 = json.loads((gd / 'translation_compare.json').read_text(encoding='utf-8'))
+            self.assertTrue(c2['items'][0]['reviewed'])
+            self.assertFalse(c2['items'][1].get('reviewed', False))
+
+    def test_bad_choice_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            gd = Path(d); self._setup(gd)
+            with self.assertRaises(ValueError):
+                tc.apply_all_and_persist(gd, 'nope')
+
+
 if __name__ == '__main__':
     unittest.main()

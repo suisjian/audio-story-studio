@@ -107,3 +107,50 @@ def write_final_translation(group_dir: str | Path, item_id: Any, final_text: str
     orig_cues = [{'start': it.get('start', 0), 'end': it.get('end', 0),
                   'text': str(it.get('original') or '')} for it in items]
     return save_translation_outputs(gd, orig_cues, items)
+
+
+def apply_all_and_persist(group_dir: str | Path, choice: str) -> int:
+    """Bulk-accept ONE side for every cue of a group: 'translated' (left = the LLM
+    translation of the main ASR) or 'chickenrice' (right = direct translation).
+    Cues whose chosen side is empty are skipped (left unreviewed).  Writes
+    translation_compare.json + translation.json and regenerates translated.srt /
+    bilingual.srt / translation_qa.json.  Returns how many cues were applied."""
+    from .translate import save_translation_outputs
+    choice = str(choice or '').strip().lower()
+    if choice not in ('translated', 'chickenrice'):
+        raise ValueError('choice 必须是 translated 或 chickenrice')
+    gd = Path(group_dir)
+    cp = gd / 'translation_compare.json'
+    compare = json.loads(cp.read_text(encoding='utf-8'))
+    citems = compare.get('items') or []
+    filled = 0
+    for it in citems:
+        text = str(it.get(choice) or '').strip()
+        if not text:
+            continue
+        it['final_text'] = text
+        it['final_source'] = choice
+        it['reviewed'] = True
+        filled += 1
+    if not filled:
+        return 0
+    refresh_stats(compare)
+    cp.write_text(json.dumps(compare, ensure_ascii=False, indent=2), encoding='utf-8')
+    tp = gd / 'translation.json'
+    tr = json.loads(tp.read_text(encoding='utf-8'))
+    titems = tr.get('items') or []
+    by_idx: dict[int, dict[str, Any]] = {}
+    for it in citems:
+        try:
+            by_idx[int(it.get('id')) - 1] = it
+        except (TypeError, ValueError):
+            continue
+    for i, ti in enumerate(titems):
+        it = by_idx.get(i)
+        if it is not None and it.get('reviewed'):
+            ti['text'] = str(it.get('final_text') or '')
+    tr['items'] = titems
+    orig_cues = [{'start': ti.get('start', 0), 'end': ti.get('end', 0),
+                  'text': str(ti.get('original') or '')} for ti in titems]
+    save_translation_outputs(gd, orig_cues, titems)
+    return filled

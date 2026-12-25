@@ -811,6 +811,82 @@ def resolve_translation_compare(bid: str, gid: str, payload: dict[str, Any] = Bo
     return {'ok': True, 'item': item, 'stats': compare.get('stats'), 'needs_reprocess': True}
 
 
+@app.post('/api/batches/{bid}/groups/{gid}/translation-compare/apply-all')
+def apply_all_translation_compare(bid: str, gid: str, payload: dict[str, Any] = Body(...)):
+    """Bulk-accept one side (translated / chickenrice) for EVERY cue in this group."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '批次正在处理，等完成后才能批量采用')
+    g = next((x for x in b.get('groups', []) if x.get('id') == gid), None)
+    if g is None:
+        raise HTTPException(404, '音频组不存在')
+    gd = store.group_dir(bid, gid)
+    if not (gd / 'translation_compare.json').exists():
+        raise HTTPException(400, '还没有字幕校对对照结果')
+    choice = str(payload.get('choice') or '')
+    try:
+        filled = translation_compare.apply_all_and_persist(gd, choice)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not filled:
+        raise HTTPException(400, '本组该侧没有可采用的译文')
+    g.setdefault('stages', {}).pop('summary', None)
+    try:
+        export_group_subtitles(gd, b, g)
+    except Exception:
+        pass
+    label = '左侧译文' if choice == 'translated' else '右侧海南鸡饭直译'
+    b['status'] = 'partial'
+    b['notice'] = f'已一键采用{label}（{filled} 条），最终中文字幕已更新。请点击“继续处理”重新生成故事总结。'
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
+    b['stats']['done'] = sum(1 for x in b.get('groups', []) if x.get('status') == 'done')
+    store.log(bid, f'{gid}: 一键采用 {choice} 译文 {filled} 条')
+    store.save(b)
+    return {'ok': True, 'filled': filled, 'choice': choice, 'needs_reprocess': True}
+
+
+@app.post('/api/batches/{bid}/translation-compare/apply-all')
+def apply_all_translation_compare_batch(bid: str, payload: dict[str, Any] = Body(...)):
+    """Bulk-accept one side for every cue across the whole batch."""
+    b = store.get(bid)
+    if b is None:
+        raise HTTPException(404, '批次不存在')
+    if pipeline.is_running(bid):
+        raise HTTPException(409, '批次正在处理，等完成后才能批量采用')
+    choice = str(payload.get('choice') or '')
+    if choice not in ('translated', 'chickenrice'):
+        raise HTTPException(400, 'choice 必须是 translated 或 chickenrice')
+    total = 0
+    touched: list[str] = []
+    for g in b.get('groups', []):
+        gd = store.group_dir(bid, str(g.get('id') or ''))
+        if not (gd / 'translation_compare.json').exists():
+            continue
+        try:
+            n = translation_compare.apply_all_and_persist(gd, choice)
+        except Exception:
+            continue
+        if n:
+            g.setdefault('stages', {}).pop('summary', None)
+            try:
+                export_group_subtitles(gd, b, g)
+            except Exception:
+                pass
+            total += n
+            touched.append(g.get('id'))
+    if not total:
+        raise HTTPException(400, '本批没有可一键采用的字幕校对条目（可能未生成对照，或该侧为空）')
+    label = '左侧译文' if choice == 'translated' else '右侧海南鸡饭直译'
+    b['status'] = 'partial'
+    b['notice'] = f'已整批一键采用{label}（{total} 条 / {len(touched)} 组），最终中文字幕已更新。请点击“继续处理”重新生成故事总结。'
+    b['progress'] = {'phase': 'ready', 'done': 0, 'total': len(b.get('groups', [])), 'message': b['notice']}
+    b['stats']['done'] = sum(1 for x in b.get('groups', []) if x.get('status') == 'done')
+    store.log(bid, f'整批一键采用 {choice} 译文（{len(touched)} 组 / {total} 条）')
+    store.save(b)
+    return {'ok': True, 'filled': total, 'groups': touched, 'choice': choice, 'needs_reprocess': True}
+
 
 @app.post('/api/batches/{bid}/groups/{gid}/skip-summary')
 def set_group_skip_summary(bid: str, gid: str, payload: dict[str, Any] = Body(...)):

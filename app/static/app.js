@@ -295,6 +295,11 @@
     ids.forEach(function (id) {
       html += '<button class="btn small" type="button" data-batch-apply-engine="' + esc(id) + '">整批应用 ' + esc(engineLabel(id)) + ' 字幕</button>';
     });
+    var hasCmp = (b.groups || []).some(function (g) { return (g.stages || {}).chickenrice_compare === 'done'; });
+    if (hasCmp) {
+      html += '<button class="btn small" type="button" data-batch-proof-apply="translated">整批一键采用左侧译文</button>';
+      html += '<button class="btn small" type="button" data-batch-proof-apply="chickenrice">整批一键采用右侧直译</button>';
+    }
     el.innerHTML = html;
   }
 
@@ -753,7 +758,9 @@
       '</b> · <span class="tag yellow">黄 20%~50% 疑似类似</span> <b>' + esc(tierCounts.yellow) +
       '</b> · <span class="tag green">绿 ≥50%</span> <b>' + esc(tierCounts.green) +
       '</b> · 已确认 <b>' + esc(reviewedCount) + '</b> 条 · 未确认低相似度 <b>' + esc(unresolvedCount) + '</b> 条 ' +
-      '<label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异（红/黄）</label></div>';
+      '<label class="proof-filter"><input type="checkbox" id="chkCompareDiffOnly"' + (state.compareDiffOnly ? ' checked' : '') + '> 只看低相似度差异（红/黄）</label>' +
+      ' <button type="button" class="btn tiny proof-apply-all" data-proof-apply-all="translated">一键全部采用左侧</button>' +
+      ' <button type="button" class="btn tiny proof-apply-all" data-proof-apply-all="chickenrice">一键全部采用右侧</button></div>';
     var desktopProof = !!window.__DESKTOP__;
     var proofAudioUrl = '/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/audio';
     h += '<div class="proof-audio"><audio id="proofAudio" controls preload="' + (desktopProof ? 'none' : 'metadata') + '"' +
@@ -1555,6 +1562,29 @@
     } catch (e) { toast('一键应用失败：' + e.message); }
   }
 
+  async function applyAllProof(choice) {
+    if (!state.currentId || !state.selectedGid) return;
+    var label = choice === 'translated' ? '左侧（DeepSeek 等译文）' : '右侧（海南鸡饭直译）';
+    if (!confirm('将把本组所有字幕一键采用' + label + '作为最终中文字幕（已单独选过的会被覆盖）。继续？')) return;
+    try {
+      var res = await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/groups/' + encodeURIComponent(state.selectedGid) + '/translation-compare/apply-all', {choice: choice});
+      toast('已一键采用 ' + res.filled + ' 条，最终字幕已更新。点“继续处理”重跑总结。');
+      await refreshCurrent(); await fetchGroupDetail(state.selectedGid); await loadBatches();
+    } catch (e) { toast('一键采用失败：' + e.message); }
+  }
+
+  async function applyAllProofBatch(choice) {
+    if (!state.currentId) return;
+    var label = choice === 'translated' ? '左侧（DeepSeek 等译文）' : '右侧（海南鸡饭直译）';
+    if (!confirm('将把整批所有字幕校对条目一键采用' + label + '作为最终中文字幕（已单独选过的会被覆盖）。继续？')) return;
+    try {
+      var res = await jsonPost('/api/batches/' + encodeURIComponent(state.currentId) + '/translation-compare/apply-all', {choice: choice});
+      toast('整批已一键采用 ' + res.filled + ' 条（' + res.groups.length + ' 组）。点“继续处理”重跑总结。');
+      await loadBatches(); await refreshCurrent();
+      if (state.selectedGid) await fetchGroupDetail(state.selectedGid);
+    } catch (e) { toast('整批一键采用失败：' + e.message); }
+  }
+
   async function applyBatchAsr(engine) {
     if (!state.currentId) return;
     var label = ENGINE_LABEL[engine] || engine;
@@ -1664,6 +1694,8 @@
     });
     byId('btnApplyOptions').addEventListener('click', applyBatchOptions);
     byId('batchApplyAsrButtons').addEventListener('click', function (e) {
+      var bp = e.target.closest('[data-batch-proof-apply]');
+      if (bp) { applyAllProofBatch(bp.dataset.batchProofApply); return; }
       var ab = e.target.closest('[data-batch-apply-engine]');
       if (ab) applyBatchAsr(ab.dataset.batchApplyEngine);
     });
@@ -1777,6 +1809,8 @@
       var ab = e.target.closest('[data-apply-engine]');
       if (ab) { applyAllAsr(ab.dataset.applyEngine); return; }
       if (e.target.closest('#btnExportSubtitles')) { exportGroupSubtitles(); return; }
+      var paa = e.target.closest('[data-proof-apply-all]');
+      if (paa) { applyAllProof(paa.dataset.proofApplyAll); return; }
       var pch = e.target.closest('[data-proof-choice]');
       if (pch) { resolveProofChoice(pch.dataset.proofId, pch.dataset.proofChoice, pch); return; }
       var plb = e.target.closest('[data-proof-listen-id]');
