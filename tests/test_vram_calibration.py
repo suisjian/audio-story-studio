@@ -13,7 +13,8 @@ class VramCalibrationTests(unittest.TestCase):
                 vram.record_calibration('whisper', 'whisper', '', 11000)
                 vram.record_calibration('whisper', 'whisper', '', 11500)  # keeps max
                 self.assertEqual(vram.get_calibration('whisper', 'whisper', ''), 11500)
-                est = vram.estimate_model_vram('whisper', dict(config.DEFAULT_SETTINGS))
+                with patch.object(vram.asr_models, 'get_model', return_value={'backend': 'whisper', 'path': 'large-v3.pt'}):
+                    est = vram.estimate_model_vram('whisper', dict(config.DEFAULT_SETTINGS))
                 self.assertEqual(est, int(round(11500 * 1.05)))
                 self.assertTrue(vram.has_calibration('whisper', 'whisper', dict(config.DEFAULT_SETTINGS)))
 

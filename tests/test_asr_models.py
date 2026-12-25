@@ -40,9 +40,8 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             settings = {'qwen_asr_dir': str(root / 'missing-qwen'), 'whisper_model_path': str(root / 'missing.pt'),
                         'custom_models_dir': str(root)}
             models = asr_models.discover_models(settings, models_dir_override=root)
-            by_id = {m['id']: m for m in models}
-            self.assertEqual(models[0]['id'], 'qwen3')
-            self.assertEqual(models[1]['id'], 'whisper')
+            # built-in qwen3/whisper are HIDDEN because those paths are missing
+            self.assertFalse(any(m['id'] in ('qwen3', 'whisper') and not m.get('custom') for m in models))
             custom = [m for m in models if m.get('custom')]
             self.assertEqual(len(custom), 5)
             self.assertFalse(any('ForcedAligner' in m['label'] for m in models))
@@ -57,6 +56,21 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertEqual(len(asr_models.chickenrice_models(settings)), 1)
             self.assertEqual(asr_models.engine_ids(settings), [m['id'] for m in asr_models.discover_models(settings, models_dir_override=root)])
             self.assertEqual(asr_models.backend_for(custom[0]['id'], settings), custom[0]['backend'])
+
+    def test_builtin_only_when_files_exist(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._make_tree(root)
+            s_missing = {'qwen_asr_dir': str(root / 'nope-qwen'),
+                         'whisper_model_path': str(root / 'nope.pt'), 'custom_models_dir': str(root)}
+            ms = asr_models.discover_models(s_missing, models_dir_override=root)
+            self.assertFalse(any(m['id'] == 'qwen3' for m in ms))
+            self.assertFalse(any(m['id'] == 'whisper' for m in ms))
+            s_present = {'qwen_asr_dir': str(root / 'Qwen3-ASR-Custom'),
+                         'whisper_model_path': str(root / 'whisper-turbo.pt'), 'custom_models_dir': str(root)}
+            mp = asr_models.discover_models(s_present, models_dir_override=root)
+            self.assertEqual(mp[0]['id'], 'qwen3')
+            self.assertEqual(mp[1]['id'], 'whisper')
 
     def test_units_for_custom_engine_uses_payload_backend(self):
         payload = {'backend': 'qwen3', 'text': 'abc', 'items': [{'start': 0, 'end': 1, 'text': 'ab'}]}
@@ -140,11 +154,12 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             settings = {'qwen_asr_dir': str(root / 'missing-qwen'), 'whisper_model_path': str(root / 'missing.pt'),
                         'custom_models_dir': str(root), 'qwen_aligner_dir': ''}
             models = asr_models.discover_models(settings)
-            q = next(m for m in models if m['id'] == 'qwen3')
-            self.assertTrue(q['aligner'])
-            self.assertIn('ForcedAligner', q['aligner'])
+            # built-in qwen3 is hidden because its path is missing; the custom Qwen3
+            # model still gets the auto-detected aligner from the models folder.
+            self.assertFalse(any(m['id'] == 'qwen3' and not m.get('custom') for m in models))
             cq = next(m for m in models if m.get('custom') and m['backend'] == 'qwen3')
-            self.assertEqual(cq['aligner'], q['aligner'])
+            self.assertTrue(cq['aligner'])
+            self.assertIn('ForcedAligner', cq['aligner'])
 
     def test_vram_estimate_is_calibrated_to_measured_peaks(self):
         # openai-whisper (.pt) uses PyTorch CUDA context + decoder buffers; measured

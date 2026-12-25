@@ -114,19 +114,21 @@ def _discover_models_uncached(settings: dict[str, Any] | None = None,
             except Exception:
                 continue
 
-    out: list[dict[str, Any]] = [
-        {
-            'id': 'qwen3', 'backend': 'qwen3', 'label': 'Qwen3-ASR 1.7B',
-            'path': qwen_path, 'custom': False, 'aligner': aligner,
-        },
-        {
-            'id': 'whisper', 'backend': 'whisper', 'label': 'Whisper large-v3',
-            'path': whisper_path, 'custom': False,
-        },
-    ]
+    # Built-in Qwen3 / Whisper choices appear ONLY when their model files actually
+    # exist.  Previously they were added unconditionally, so a deleted weight folder
+    # still lingered in the ASR dropdown forever (the reported confusion). Now that
+    # the file is gone the option disappears too; re-adding it (or changing the
+    # path) brings it back after a rescan.
+    out: list[dict[str, Any]] = []
+    if qwen_path and Path(qwen_path).exists():
+        out.append({'id': 'qwen3', 'backend': 'qwen3', 'label': 'Qwen3-ASR 1.7B',
+                    'path': qwen_path, 'custom': False, 'aligner': aligner})
+    if whisper_path and Path(whisper_path).exists():
+        out.append({'id': 'whisper', 'backend': 'whisper', 'label': 'Whisper large-v3',
+                    'path': whisper_path, 'custom': False})
     seen: set[str] = set()
     for v in (qwen_path, whisper_path):
-        if v:
+        if v and Path(v).exists():
             seen.add(_norm(v))
 
     if not exists:
@@ -223,11 +225,20 @@ _discover_cache_key: tuple | None = None
 
 
 def _make_cache_key(s: dict[str, Any], md: Path) -> tuple:
+    # Key = folder path + top-level mtime + a fingerprint of the top-level entries.
+    # The entry fingerprint means ADDING or DELETING a model folder/file changes the
+    # key even if the parent mtime were somehow unchanged, so a rescan picks it up.
+    parts: list[str] = [str(md)]
     try:
-        mtime = md.stat().st_mtime_ns
+        parts.append(str(md.stat().st_mtime_ns))
     except OSError:
-        mtime = None
-    return (str(md), mtime, str(s.get('qwen_asr_dir') or ''),
+        parts.append('nodir')
+    try:
+        entries = tuple(sorted((p.name + ('/' if p.is_dir() else '')) for p in md.iterdir()))
+    except OSError:
+        entries = ()
+    parts.append(str(hash(entries)))
+    return (tuple(parts), str(s.get('qwen_asr_dir') or ''),
             str(s.get('whisper_model_path') or ''), str(s.get('qwen_aligner_dir') or ''))
 
 
