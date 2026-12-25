@@ -207,5 +207,30 @@ class AsrModelDiscoveryTests(unittest.TestCase):
             self.assertFalse(asr_models.is_translate_only('does-not-exist', s))
 
 
+    def test_engine_id_is_relative_to_models_dir(self):
+        # same relative layout under two DIFFERENT absolute roots must yield the
+        # SAME engine id (this is what stops the '模型未找到' ghost after moving).
+        ids = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                (root / 'whisper-turbo.pt').write_bytes(b'1' * 2048)
+                s = {'qwen_asr_dir': '', 'whisper_model_path': '', 'custom_models_dir': str(root)}
+                ms = asr_models.discover_models(s, models_dir_override=root)
+                ids.append([m['id'] for m in ms if m.get('custom')])
+        self.assertEqual(ids[0], ids[1])
+        self.assertTrue(ids[0])
+
+    def test_resolve_engine_maps_legacy_absolute_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'whisper-turbo.pt').write_bytes(b'1' * 2048)
+            s = {'qwen_asr_dir': '', 'whisper_model_path': '', 'custom_models_dir': str(root)}
+            real = [m['id'] for m in asr_models.discover_models(s, models_dir_override=root) if m.get('custom')][0]
+            legacy = asr_models._engine_prefix(real) + '-deadbe'  # old wrong hash
+            self.assertEqual(asr_models.resolve_engine(legacy, s), real)
+            self.assertEqual(asr_models.get_model(legacy, s)['id'], real)
+
+
 if __name__ == '__main__':
     unittest.main()

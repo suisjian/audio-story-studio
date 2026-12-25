@@ -51,12 +51,28 @@ def _slug(text: str) -> str:
     return s[:36] or 'model'
 
 
-def _engine_id(prefix: str, path: Path) -> str:
-    raw = str(path.resolve()).lower().encode('utf-8', 'ignore')
-    h = hashlib.sha1(raw).hexdigest()[:6]
+def _engine_id(prefix: str, path: Path, base: Path | None = None) -> str:
+    # Hash the path RELATIVE to the models folder when known, so the same model
+    # keeps the same id no matter where the app folder is placed (different drive,
+    # a copy, an unzipped release).  Falls back to the absolute path only when the
+    # model lives outside the models folder.
+    try:
+        if base is not None:
+            rel = Path(path).resolve().relative_to(Path(base).resolve())
+            key = str(rel).replace('\\', '/').lower()
+        else:
+            key = str(Path(path).resolve()).lower()
+    except Exception:
+        key = str(Path(path).resolve()).lower()
+    h = hashlib.sha1(key.encode('utf-8', 'ignore')).hexdigest()[:6]
     # a file uses its filename stem, a model directory its directory name
     stem = path.stem if path.is_file() else path.name
     return f'{prefix}__{_slug(stem)}-{h}'
+
+
+def _engine_prefix(eid: str) -> str:
+    # strip the trailing -<6 hex> hash, leaving prefix__slug(stem)
+    return re.sub(r'-[0-9a-f]{6}$', '', str(eid or ''))
 
 
 def _is_qwen3_asr_dir(path: Path) -> bool:
@@ -148,7 +164,7 @@ def _discover_models_uncached(settings: dict[str, Any] | None = None,
                 continue
             seen.add(key)
             out.append({
-                'id': _engine_id('qwen3', d), 'backend': 'qwen3',
+                'id': _engine_id('qwen3', d, md), 'backend': 'qwen3',
                 'label': 'Qwen3-ASR · ' + d.name,
                 'path': str(d.resolve()), 'custom': True, 'aligner': aligner,
             })
@@ -177,7 +193,7 @@ def _discover_models_uncached(settings: dict[str, Any] | None = None,
             low = d.name.lower()
             direct_zh = ('translate' in low and ('zh' in low or 'chickenrice' in low)) or 'chickenrice' in low
             out.append({
-                'id': _engine_id('fw', d), 'backend': 'faster_whisper',
+                'id': _engine_id('fw', d, md), 'backend': 'faster_whisper',
                 'label': ('海南鸡饭 v2 · 日→中直译 (CT2)' if direct_zh else 'Faster-Whisper · ' + d.name),
                 'path': str(d.resolve()), 'custom': True,
                 'task': 'translate' if direct_zh else 'transcribe',
@@ -203,7 +219,7 @@ def _discover_models_uncached(settings: dict[str, Any] | None = None,
                 continue
             seen.add(key)
             out.append({
-                'id': _engine_id('whisper', p), 'backend': 'whisper',
+                'id': _engine_id('whisper', p, md), 'backend': 'whisper',
                 'label': 'Whisper · ' + p.stem,
                 'path': str(p.resolve()), 'custom': True,
             })
@@ -272,11 +288,29 @@ def engine_ids(settings: dict[str, Any] | None = None) -> list[str]:
     return [m['id'] for m in discover_models(settings)]
 
 
+def resolve_engine(engine: str, settings: dict[str, Any] | None = None) -> str:
+    """Map a stored engine id to the current discover id.  Handles the migration
+    from the old absolute-path hash to the new relative-path hash: if the exact id
+    is gone but exactly one current model shares its prefix__slug, use that.  When
+    ambiguous (several same-named models) it is returned unchanged."""
+    if not engine:
+        return engine
+    ids = [m['id'] for m in discover_models(settings)]
+    if engine in ids:
+        return engine
+    pref = _engine_prefix(engine)
+    cands = [i for i in ids if _engine_prefix(i) == pref]
+    return cands[0] if len(cands) == 1 else engine
+
+
 def get_model(engine: str, settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    for m in discover_models(settings):
+    ms = discover_models(settings)
+    for m in ms:
         if m.get('id') == engine:
             return m
-    return None
+    pref = _engine_prefix(engine)
+    cands = [m for m in ms if _engine_prefix(m.get('id')) == pref]
+    return cands[0] if len(cands) == 1 else None
 
 
 def backend_for(engine: str, settings: dict[str, Any] | None = None) -> str | None:

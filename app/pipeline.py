@@ -303,6 +303,22 @@ def _mark_group_failed(g: dict[str, Any], message: str) -> None:
     g.setdefault('errors', []).append(message[:2000])
 
 
+def _asr_file(gd: Path, engine: str) -> Path:
+    """Resolve this group's ASR result file for an engine id.  Prefers the exact
+    ``asr_<engine>.json``; if only a legacy file written under a different id hash
+    exists (same prefix__slug), reuse it so a path/id change never re-runs ASR."""
+    p = gd / f'asr_{engine}.json'
+    if p.exists():
+        return p
+    pref = asr_models._engine_prefix(engine)
+    try:
+        cands = [f for f in gd.glob('asr_*.json')
+                 if asr_models._engine_prefix(f.name[4:-5]) == pref]
+    except Exception:
+        cands = []
+    return cands[0] if len(cands) == 1 else p
+
+
 def _consume_summary_skips(groups: list[dict[str, Any]]) -> int:
     """Apply the per-group one-shot 'skip summary this run' flag (set from the
     left audio list) and clear it so it only affects this run.  Returns how many
@@ -349,14 +365,25 @@ def _process_batch(bid: str) -> None:
         return
 
     valid_engine_ids = set(asr_models.engine_ids(settings))
-    available = [e for e in (settings.get('asr_engines') or []) if e in valid_engine_ids]
+
+    def _res(e):
+        if not e:
+            return None
+        r = asr_models.resolve_engine(e, settings)
+        return r if r in valid_engine_ids else None
+
+    available: list[str] = []
+    for e in (settings.get('asr_engines') or []):
+        r = _res(e)
+        if r and r not in available:
+            available.append(r)
     if not available:
         batch['status'] = 'failed'
         batch['error'] = '没有启用任何 ASR 引擎。'
         store.save(batch)
         return
-    primary = settings.get('primary_engine') if settings.get('primary_engine') in available else available[0]
-    sec_choice = str(settings.get('secondary_engine') or '')
+    primary = _res(settings.get('primary_engine')) or available[0]
+    sec_choice = _res(settings.get('secondary_engine') or '') or ''
     if sec_choice and sec_choice == primary:
         batch['status'] = 'failed'
         batch['error'] = '主 ASR 和校验 ASR 选了同一个引擎。请到设置里分别选择两个不同的 ASR 引擎。'
@@ -548,7 +575,7 @@ def _process_batch(bid: str) -> None:
             if st.get('prep') != 'done' or st.get(f'asr:{engine}') == 'done':
                 continue
             gd = store.group_dir(bid, g['id'])
-            out = gd / f'asr_{engine}.json'
+            out = _asr_file(gd, engine)
             if out.exists() and out.stat().st_size > 10:
                 st[f'asr:{engine}'] = 'done'
                 continue
@@ -703,10 +730,10 @@ def _process_batch(bid: str) -> None:
             # 原文直接采用正常 ASR（原文字幕来源）的文本；不产生原文级冲突。
             try:
                 src_engine = original_source_engine if mixed_language_compare else primary
-                src_path = gd / f'asr_{src_engine}.json'
+                src_path = _asr_file(gd, src_engine)
                 if not src_path.exists() and src_engine != primary:
                     src_engine = primary
-                    src_path = gd / f'asr_{primary}.json'
+                    src_path = _asr_file(gd, primary)
                 payload = json.loads(src_path.read_text(encoding='utf-8'))
                 units = consensus_mod.units_for_engine(payload, src_engine, float(g['representative']['duration']))
                 cu = []
@@ -929,7 +956,7 @@ def _process_batch(bid: str) -> None:
                 direct = None
                 direct_model_label = ''
                 for _de in direct_engines:
-                    _dp = gd / f'asr_{_de}.json'
+                    _dp = _asr_file(gd, _de)
                     if g.get('stages', {}).get(f'asr:{_de}') == 'done' and _dp.exists():
                         _raw = json.loads(_dp.read_text(encoding='utf-8'))
                         _segs = _raw.get('segments') or []

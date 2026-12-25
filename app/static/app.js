@@ -1157,9 +1157,16 @@
     var ph = byId('setPrimary'), sh = byId('setSecondary');
     ph.innerHTML = models.map(opt).join('');
     sh.innerHTML = '<option value="">自动（另一个模型）</option>' + models.map(opt).join('');
-    var prim = s.primary_engine || models[0].id;
+    function _ep(id) { return String(id || '').replace(/-[0-9a-f]{6}$/, ''); }
+    function _resolveEngine(want) {
+      if (!want) return want;
+      for (var i = 0; i < models.length; i++) { if (models[i].id === want) return want; }
+      var p = _ep(want), c = models.filter(function (m) { return _ep(m.id) === p; });
+      return c.length === 1 ? c[0].id : want;
+    }
+    var prim = _resolveEngine(s.primary_engine || (models[0] && models[0].id) || '');
     if (!models.some(function (m) { return m.id === prim; })) ph.innerHTML += '<option value="' + esc(prim) + '">' + esc(prim) + '（模型未找到）</option>';
-    var secVal = s.secondary_engine || '';
+    var secVal = _resolveEngine(s.secondary_engine || '');
     if (secVal === prim) secVal = '';
     if (secVal && !models.some(function (m) { return m.id === secVal; })) sh.innerHTML += '<option value="' + esc(secVal) + '">' + esc(secVal) + '（模型未找到）</option>';
     ph.value = prim;
